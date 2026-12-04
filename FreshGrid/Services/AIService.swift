@@ -1,0 +1,508 @@
+import Foundation
+import UIKit
+
+enum AIServiceError: Error, LocalizedError, Sendable {
+    case notConfigured
+    case invalidEndpoint
+    case unauthorized
+    case timeout
+    case httpError(statusCode: Int, message: String)
+    case emptyResponse
+    case invalidJSON(detail: String)
+    case networkFailure(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .notConfigured:
+            return "尚未配置 AI 接口与 API Key，请前往「厨房 > AI 模型配置」填写。"
+        case .invalidEndpoint:
+            return "Base URL 格式无效，请检查地址是否以 https:// 或 http:// 开头。"
+        case .unauthorized:
+            return "接口鉴权失败，请检查 API Key 是否有效或余额是否充足。"
+        case .timeout:
+            return "AI 接口请求超时，请检查网络连接后重试。"
+        case .httpError(let status, let message):
+            return "接口返回异常状态 \(status)：\(message)"
+        case .emptyResponse:
+            return "模型未返回有效文本内容。"
+        case .invalidJSON(let detail):
+            return "模型返回 JSON 解析失败：\(detail)"
+        case .networkFailure(let detail):
+            return "网络请求失败：\(detail)"
+        }
+    }
+}
+
+enum ImageCompressor {
+    /// Scales image so the longest side is at most `maxDimension` and encodes as JPEG.
+    static func compressedJPEGData(from rawData: Data, maxDimension: CGFloat = 1280, quality: CGFloat = 0.75) -> Data {
+        guard let image = UIImage(data: rawData) else { return rawData }
+        let size = image.size
+        let longest = max(size.width, size.height)
+        guard longest > 0 else { return rawData }
+
+        let targetSize: CGSize
+        if longest > maxDimension {
+            let scale = maxDimension / longest
+            targetSize = CGSize(width: (size.width * scale).rounded(), height: (size.height * scale).rounded())
+        } else {
+            targetSize = size
+        }
+
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1.0
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(size: targetSize, format: format)
+        let rendered = renderer.image { _ in
+            UIColor.white.setFill()
+            UIRectFill(CGRect(origin: .zero, size: targetSize))
+            image.draw(in: CGRect(origin: .zero, size: targetSize))
+        }
+        return rendered.jpegData(compressionQuality: quality) ?? rawData
+    }
+}
+
+struct OpenAICompatibleAIService: AIServiceProtocol {
+    private let configStore: AIConfigurationStore
+    private let timeoutSeconds: TimeInterval
+
+    init(configStore: AIConfigurationStore = AIConfigurationStore(), timeoutSeconds: TimeInterval = 30) {
+        self.configStore = configStore
+        self.timeoutSeconds = timeoutSeconds
+    }
+
+    func testConnection() async throws -> (latencyMs: Int, model: String) {
+        let config = try requireConfig()
+        let start = Date()
+        let content = try await sendChatRequest(
+            config: config,
+            model: config.textModel,
+            systemPrompt: "你是连通性检测助手，只输出 JSON：{\"ok\":true}",
+            userText: "ping",
+            imagesJPEGData: [],
+            temperature: 0,
+            maxTokens: 32
+        )
+        let cleaned = JSONPayloadCleaner.extractJSONString(from: content)
+        if cleaned.isEmpty {
+            throw AIServiceError.emptyResponse
+        }
+        let elapsed = Int(Date().timeIntervalSince(start) * 1000)
+        return (elapsed, config.textModel)
+    }
+
+    func estimateShelfLifeDays(
+        name: String,
+        itemKind: InventoryItemKind,
+        zoneType: StorageZoneType,
+        isOpened: Bool
+    ) async throws -> Int {
+        let config = try requireConfig()
+        let systemPrompt = """
+        你是食品安全与储存期限估算助手。请根据食材/商品名称、大类、存放温区与开封状态，给出保守合理的家庭建议保存天数。
+        严格只输出 JSON 对象，不得包含多余解释：{"days": 整数}
+        """
+        let userText = "名称：\(name)\n大类：\(itemKind.title)\n温区：\(zoneType.title) \(zoneType.defaultTemperatureLabel)\n开封状态：\(isOpened ? "已开封" : "未开封")"
+        let raw = try await sendChatRequest(
+            config: config,
+            model: config.textModel,
+            systemPrompt: systemPrompt,
+            userText: userText,
+            imagesJPEGData: [],
+            temperature: 0.1,
+            maxTokens: 64
+        )
+        struct DaysResponse: Decodable { let days: Int }
+        let decoded = try decodeJSON(DaysResponse.self, from: raw)
+        return max(1, min(1095, decoded.days))
+    }
+
+    func recognizeItems(imagesJPEGData: [Data], barcodeHint: String?) async throws -> [RecognizedItemDraft] {
+        let config = try requireConfig()
+        let compressed = imagesJPEGData.prefix(2).map { ImageCompressor.compressedJPEGData(from: $0) }
+        let systemPrompt = """
+        你是食品与营养成分表视觉识别助手。请识别图片中的生鲜食材、酱料调味品或预包装速食简餐，以及包装上的营养成分表。
+        注意：中国营养成分表常见能量单位为千焦 kJ，请务必换算为千卡 kcal（1 kcal = 4.184 kJ）。
+        严格只输出 JSON，不要包含 Markdown 说明：
+        {
+          "items": [
+            {
+              "name": "商品或食材中文名",
+              "brand": "品牌名或null",
+              "itemKind": "fresh|condiment|instantMeal",
+              "categoryTag": "英文小驼峰分类如chickenBreast/soySauce/instantNoodle/other",
+              "quantity": 数值,
+              "unit": "g|kg|ml|l|piece|pack|bottle|serving",
+              "nutritionBasis": "per100g|per100ml|perServing|perPiece",
+              "kcal": 数值,
+              "proteinG": 数值,
+              "carbsG": 数值,
+              "fatG": 数值,
+              "suggestedZoneType": "chilled|softFreeze|frozen|pantry",
+              "suggestedShelfLifeDays": 整数或null,
+              "confidence": 0到1小数
+            }
+          ]
+        }
+        """
+        var prompt = "请识别图片中的全部食品信息并提取营养数值。"
+        if let barcodeHint, !barcodeHint.isEmpty {
+            prompt += " 关联条形码：\(barcodeHint)。"
+        }
+
+        let raw = try await sendChatRequest(
+            config: config,
+            model: config.effectiveVisionModel,
+            systemPrompt: systemPrompt,
+            userText: prompt,
+            imagesJPEGData: compressed,
+            temperature: 0.2,
+            maxTokens: 1200
+        )
+
+        let payload = try decodeJSON(RawVisionItemsResponse.self, from: raw)
+        return payload.items.compactMap { $0.toDraft(barcodeHint: barcodeHint) }
+    }
+
+    func parseReceipt(imagesJPEGData: [Data]) async throws -> (merchant: String?, items: [RecognizedItemDraft]) {
+        let config = try requireConfig()
+        let compressed = imagesJPEGData.prefix(2).map { ImageCompressor.compressedJPEGData(from: $0) }
+        let systemPrompt = """
+        你是购物小票与线上买菜订单截图解析助手。请忽略满减、配送费、购物袋与非食品日用品，仅提取可入库的食材、酱料与速食商品。
+        严格只输出 JSON：
+        {
+          "merchant": "商户名或null",
+          "items": [
+            {
+              "name": "商品名",
+              "itemKind": "fresh|condiment|instantMeal",
+              "categoryTag": "分类标签如tomato/egg/soySauce/other",
+              "quantity": 数值,
+              "unit": "g|kg|ml|l|piece|pack|bottle|serving",
+              "totalPrice": 实付金额数字或null,
+              "suggestedZoneType": "chilled|softFreeze|frozen|pantry",
+              "suggestedShelfLifeDays": 整数或null,
+              "confidence": 0到1小数
+            }
+          ]
+        }
+        """
+        let raw = try await sendChatRequest(
+            config: config,
+            model: config.effectiveVisionModel,
+            systemPrompt: systemPrompt,
+            userText: "请批量提取这张小票或订单截图中的食品条目、数量、单位与实付价格。",
+            imagesJPEGData: compressed,
+            temperature: 0.1,
+            maxTokens: 1600
+        )
+
+        let payload = try decodeJSON(RawReceiptResponse.self, from: raw)
+        let drafts = payload.items.compactMap { $0.toDraft(barcodeHint: nil) }
+        return (payload.merchant, drafts)
+    }
+
+    func recommendRecipes(
+        inventory: [InventoryItemSnapshot],
+        ownedCookwareNames: [String],
+        filter: RecommendationFilter,
+        remainingDailyBudget: NutritionSnapshot?
+    ) async throws -> [RecipeSnapshot] {
+        let config = try requireConfig()
+        let systemPrompt = """
+        你是家庭厨房与减脂配餐专家，擅长一人食、电饭煲一锅出、电蒸锅快手菜以及生鲜搭配速食简餐。
+        请严格根据用户提供的厨具、筛选条件与可选库存，生成恰好 3 道可量化、步骤清晰的中文食谱。
+        若用户提供了已拥有厨具列表且开启限制，绝对不要推荐需要未拥有厨具的菜品。
+        requiredCookwareCodes 仅使用以下标准代码：rice_cooker, steamer, wok, nonstick_pan, soup_pot, air_fryer, microwave, oven, induction, blender, health_pot, no_cook。
+        严格只输出 JSON：
+        {
+          "recipes": [
+            {
+              "title": "菜名",
+              "summary": "一句简短亮点",
+              "baseServings": 整数,
+              "prepMinutes": 整数,
+              "flavorTags": ["清淡|咸鲜|酸辣|重口"],
+              "goalTags": ["减脂|均衡|放纵"],
+              "includesInstantFood": true或false,
+              "requiredCookwareCodes": ["rice_cooker"],
+              "matchReason": "推荐理由，说明消耗了哪些临期食材或适配目标",
+              "ingredients": [
+                {"name": "食材名", "amount": 数值, "unit": "g|ml|个|袋", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 数值}
+              ],
+              "steps": [
+                {"index": 1, "instruction": "步骤描述", "timerSeconds": 秒数或null}
+              ],
+              "perServingKcal": 数值,
+              "perServingProteinG": 数值,
+              "perServingCarbsG": 数值,
+              "perServingFatG": 数值
+            }
+          ]
+        }
+        """
+
+        var lines: [String] = []
+        lines.append("用餐人数：\(filter.servings) 人")
+        lines.append("口味倾向：\(filter.flavor.rawValue)")
+        lines.append("饮食目标：\(filter.goal?.title ?? "不限")")
+        lines.append("库存策略：\(filter.strategy.title)")
+        lines.append("餐食形态：\(filter.mealStyle.rawValue)")
+        lines.append("耗时上限：\(filter.maxPrepMinutes.title)")
+        if let pinned = filter.pinnedCookwareCode, !pinned.isEmpty {
+            lines.append("必须使用厨具代码：\(pinned)")
+        }
+        if filter.restrictToOwnedCookware && !ownedCookwareNames.isEmpty {
+            lines.append("仅限使用已拥有厨具：\(ownedCookwareNames.joined(separator: "、"))")
+        }
+        if let budget = remainingDailyBudget, budget.kcal > 0 {
+            lines.append("今日剩余营养预算参考：\(Int(budget.kcal)) kcal，蛋白 \(Int(budget.proteinG))g，碳水 \(Int(budget.carbsG))g，脂肪 \(Int(budget.fatG))g")
+        }
+
+        if filter.strategy == .randomNoInventory {
+            lines.append("模式说明：免库存随机灵感模式，无需局限当前冰箱库存，鼓励给出快手实用的一人食或电饭煲灵感。")
+        } else {
+            let active = inventory.filter(\.isAvailableForCooking).prefix(40)
+            let expiring = active.filter { $0.urgency == .urgent || $0.urgency == .soon }
+            if !expiring.isEmpty {
+                let text = expiring.map { "\($0.name)(\($0.formattedAmount), 剩\($0.daysRemaining ?? 0)天)" }.joined(separator: "、")
+                lines.append("临期优先消耗：\(text)")
+            }
+            if active.isEmpty {
+                lines.append("当前库存为空，请推荐食材常见且易采购的快手食谱。")
+            } else {
+                let text = active.map { "\($0.name)[\($0.itemKind.title)]:\($0.formattedAmount)" }.joined(separator: "；")
+                lines.append("当前在库清单：\(text)")
+            }
+        }
+
+        let raw = try await sendChatRequest(
+            config: config,
+            model: config.textModel,
+            systemPrompt: systemPrompt,
+            userText: lines.joined(separator: "\n"),
+            imagesJPEGData: [],
+            temperature: 0.7,
+            maxTokens: 2400
+        )
+
+        let payload = try decodeJSON(RawRecipeRecommendResponse.self, from: raw)
+        return payload.recipes.map { $0.toSnapshot() }
+    }
+
+    private func requireConfig() throws -> AIConfiguration {
+        let config = configStore.load()
+        guard config.isConfigured else {
+            throw AIServiceError.notConfigured
+        }
+        return config
+    }
+
+    private func sendChatRequest(
+        config: AIConfiguration,
+        model: String,
+        systemPrompt: String,
+        userText: String,
+        imagesJPEGData: [Data],
+        temperature: Double,
+        maxTokens: Int
+    ) async throws -> String {
+        guard let url = config.chatCompletionsURL() else {
+            throw AIServiceError.invalidEndpoint
+        }
+
+        var userContent: Any
+        if imagesJPEGData.isEmpty {
+            userContent = userText
+        } else {
+            var parts: [[String: Any]] = [
+                ["type": "text", "text": userText]
+            ]
+            for data in imagesJPEGData {
+                let b64 = data.base64EncodedString()
+                parts.append([
+                    "type": "image_url",
+                    "image_url": ["url": "data:image/jpeg;base64,\(b64)"]
+                ])
+            }
+            userContent = parts
+        }
+
+        let body: [String: Any] = [
+            "model": model,
+            "temperature": temperature,
+            "max_tokens": maxTokens,
+            "messages": [
+                ["role": "system", "content": systemPrompt],
+                ["role": "user", "content": userContent]
+            ]
+        ]
+
+        var request = URLRequest(url: url, timeoutInterval: timeoutSeconds)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("Bearer \(config.apiKey)", forHTTPHeaderField: "Authorization")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await URLSession.shared.data(for: request)
+        } catch let urlError as URLError where urlError.code == .timedOut {
+            throw AIServiceError.timeout
+        } catch {
+            throw AIServiceError.networkFailure(error.localizedDescription)
+        }
+
+        guard let http = response as? HTTPURLResponse else {
+            throw AIServiceError.networkFailure("响应格式异常")
+        }
+
+        if http.statusCode == 401 || http.statusCode == 403 {
+            throw AIServiceError.unauthorized
+        }
+
+        guard (200...299).contains(http.statusCode) else {
+            let snippet = String(data: data.prefix(300), encoding: .utf8) ?? "无详情"
+            throw AIServiceError.httpError(statusCode: http.statusCode, message: snippet)
+        }
+
+        let envelope = try decodeChatEnvelope(from: data)
+        guard !envelope.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw AIServiceError.emptyResponse
+        }
+        return envelope
+    }
+
+    private func decodeChatEnvelope(from data: Data) throws -> String {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let choices = root["choices"] as? [[String: Any]],
+              let first = choices.first,
+              let message = first["message"] as? [String: Any] else {
+            throw AIServiceError.invalidJSON(detail: "缺少 choices.message 字段")
+        }
+        if let text = message["content"] as? String {
+            return text
+        }
+        if let parts = message["content"] as? [[String: Any]] {
+            let merged = parts.compactMap { $0["text"] as? String }.joined(separator: "\n")
+            if !merged.isEmpty { return merged }
+        }
+        throw AIServiceError.emptyResponse
+    }
+
+    private func decodeJSON<T: Decodable>(_ type: T.Type, from raw: String) throws -> T {
+        let extracted = JSONPayloadCleaner.extractJSONString(from: raw)
+        guard let data = extracted.data(using: .utf8) else {
+            throw AIServiceError.invalidJSON(detail: "UTF-8 编码转换失败")
+        }
+        do {
+            return try JSONDecoder().decode(T.self, from: data)
+        } catch {
+            throw AIServiceError.invalidJSON(detail: error.localizedDescription)
+        }
+    }
+}
+
+private struct RawVisionItemsResponse: Decodable {
+    let items: [RawRecognizedItem]
+}
+
+private struct RawReceiptResponse: Decodable {
+    let merchant: String?
+    let items: [RawRecognizedItem]
+}
+
+private struct RawRecognizedItem: Decodable {
+    let name: String?
+    let brand: String?
+    let itemKind: String?
+    let categoryTag: String?
+    let quantity: Double?
+    let unit: String?
+    let nutritionBasis: String?
+    let kcal: Double?
+    let proteinG: Double?
+    let carbsG: Double?
+    let fatG: Double?
+    let suggestedZoneType: String?
+    let suggestedShelfLifeDays: Int?
+    let totalPrice: Double?
+    let confidence: Double?
+
+    func toDraft(barcodeHint: String?) -> RecognizedItemDraft? {
+        guard let rawName = name?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !rawName.isEmpty else { return nil }
+        let kind = InventoryItemKind(rawValue: itemKind ?? "") ?? .fresh
+        let parsedUnit = unit.map { MeasurementUnit.parseFlexible($0) } ?? kind.defaultUnit
+        let basis = NutritionBasis(rawValue: nutritionBasis ?? "") ?? .per100g
+        let zone = StorageZoneType(rawValue: suggestedZoneType ?? "") ?? (kind == .condiment ? .pantry : .chilled)
+        return RecognizedItemDraft(
+            name: rawName,
+            brand: brand?.trimmingCharacters(in: .whitespacesAndNewlines),
+            itemKind: kind,
+            categoryTag: (categoryTag?.isEmpty == false ? categoryTag! : "other"),
+            quantity: max(0.1, quantity ?? 1),
+            unit: parsedUnit,
+            nutritionBasis: basis,
+            kcal: max(0, kcal ?? 0),
+            proteinG: max(0, proteinG ?? 0),
+            carbsG: max(0, carbsG ?? 0),
+            fatG: max(0, fatG ?? 0),
+            suggestedZoneType: zone,
+            suggestedShelfLifeDays: suggestedShelfLifeDays,
+            totalPrice: totalPrice,
+            confidence: max(0, min(1, confidence ?? 0.75)),
+            barcode: barcodeHint,
+            isSelected: true
+        )
+    }
+}
+
+private struct RawRecipeRecommendResponse: Decodable {
+    let recipes: [RawGeneratedRecipe]
+}
+
+private struct RawGeneratedRecipe: Decodable {
+    let title: String
+    let summary: String?
+    let baseServings: Int?
+    let prepMinutes: Int?
+    let flavorTags: [String]?
+    let goalTags: [String]?
+    let includesInstantFood: Bool?
+    let requiredCookwareCodes: [String]?
+    let matchReason: String?
+    let ingredients: [RecipeIngredient]?
+    let steps: [RecipeStep]?
+    let perServingKcal: Double?
+    let perServingProteinG: Double?
+    let perServingCarbsG: Double?
+    let perServingFatG: Double?
+
+    func toSnapshot() -> RecipeSnapshot {
+        RecipeSnapshot(
+            id: UUID(),
+            title: title,
+            summary: summary ?? "",
+            source: .aiGenerated,
+            baseServings: max(1, baseServings ?? 1),
+            prepMinutes: max(1, prepMinutes ?? 15),
+            flavorTags: flavorTags ?? [],
+            goalTags: goalTags ?? [],
+            includesInstantFood: includesInstantFood ?? false,
+            requiredCookwareCodes: requiredCookwareCodes ?? [],
+            ingredients: ingredients ?? [],
+            steps: steps ?? [],
+            perServingNutrition: NutritionSnapshot(
+                kcal: max(0, perServingKcal ?? 0),
+                proteinG: max(0, perServingProteinG ?? 0),
+                carbsG: max(0, perServingCarbsG ?? 0),
+                fatG: max(0, perServingFatG ?? 0)
+            ),
+            isFavorite: false,
+            cookedCount: 0,
+            matchReason: matchReason
+        )
+    }
+}

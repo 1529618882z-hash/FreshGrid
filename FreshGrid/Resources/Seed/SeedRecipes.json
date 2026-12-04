@@ -1,0 +1,634 @@
+[
+  {
+    "title": "电饭煲整颗番茄鸡腿焖饭",
+    "summary": "经典一人食一锅出，免开火少洗碗，酸甜多汁。",
+    "baseServings": 1,
+    "prepMinutes": 35,
+    "flavorTags": ["咸鲜", "酸辣"],
+    "goalTags": ["均衡", "减脂"],
+    "includesInstantFood": false,
+    "requiredCookwareCodes": ["rice_cooker"],
+    "ingredients": [
+      {"name": "大米", "amount": 80, "unit": "g", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 276},
+      {"name": "番茄", "amount": 1, "unit": "个", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 32},
+      {"name": "鸡腿肉", "amount": 120, "unit": "g", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 180},
+      {"name": "香菇", "amount": 40, "unit": "g", "isOptional": true, "isPantrySeasoning": false, "estimatedKcal": 10},
+      {"name": "生抽", "amount": 15, "unit": "ml", "isOptional": false, "isPantrySeasoning": true, "estimatedKcal": 9},
+      {"name": "蚝油", "amount": 10, "unit": "ml", "isOptional": true, "isPantrySeasoning": true, "estimatedKcal": 10},
+      {"name": "黑胡椒", "amount": 2, "unit": "g", "isOptional": true, "isPantrySeasoning": true, "estimatedKcal": 4}
+    ],
+    "steps": [
+      {"index": 1, "instruction": "鸡腿肉切小块，加生抽、蚝油与黑胡椒抓匀腌制十分钟。", "timerSeconds": 600},
+      {"index": 2, "instruction": "大米淘洗入胆，水量比平时煮饭少约两成，铺上香菇与鸡肉。", "timerSeconds": null},
+      {"index": 3, "instruction": "番茄去蒂划十字放正中，按下标准煮饭键。", "timerSeconds": 1500},
+      {"index": 4, "instruction": "跳闸后捣碎番茄与米饭拌匀即可开吃。", "timerSeconds": null}
+    ],
+    "perServingKcal": 521,
+    "perServingProteinG": 31,
+    "perServingCarbsG": 70,
+    "perServingFatG": 12
+  },
+  {
+    "title": "电饭煲香菇腊肠土豆焖饭",
+    "summary": "咸香拉满的一锅焖饭，下班按下开关就能吃。",
+    "baseServings": 1,
+    "prepMinutes": 35,
+    "flavorTags": ["咸鲜", "重口"],
+    "goalTags": ["均衡", "放纵"],
+    "includesInstantFood": false,
+    "requiredCookwareCodes": ["rice_cooker"],
+    "ingredients": [
+      {"name": "大米", "amount": 90, "unit": "g", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 311},
+      {"name": "腊肠", "amount": 55, "unit": "g", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 195},
+      {"name": "土豆", "amount": 100, "unit": "g", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 77},
+      {"name": "香菇", "amount": 50, "unit": "g", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 13},
+      {"name": "生抽", "amount": 15, "unit": "ml", "isOptional": false, "isPantrySeasoning": true, "estimatedKcal": 9},
+      {"name": "老抽", "amount": 5, "unit": "ml", "isOptional": true, "isPantrySeasoning": true, "estimatedKcal": 5}
+    ],
+    "steps": [
+      {"index": 1, "instruction": "腊肠切片，土豆去皮切丁，香菇切块。", "timerSeconds": null},
+      {"index": 2, "instruction": "大米淘净入锅，加水略高于米面，淋生抽与老抽搅匀。", "timerSeconds": null},
+      {"index": 3, "instruction": "表面均匀铺好食材，启动快煮或精煮模式。", "timerSeconds": 1500},
+      {"index": 4, "instruction": "出锅焖五分钟，翻拌散香后盛碗。", "timerSeconds": 300}
+    ],
+    "perServingKcal": 610,
+    "perServingProteinG": 19,
+    "perServingCarbsG": 89,
+    "perServingFatG": 18
+  },
+  {
+    "title": "电饭煲手撕盐焗鸡胸肉",
+    "summary": "低脂高蛋白备餐神器，鸡胸不柴不腥。",
+    "baseServings": 1,
+    "prepMinutes": 30,
+    "flavorTags": ["咸鲜", "清淡"],
+    "goalTags": ["减脂", "均衡"],
+    "includesInstantFood": false,
+    "requiredCookwareCodes": ["rice_cooker"],
+    "ingredients": [
+      {"name": "鸡胸肉", "amount": 180, "unit": "g", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 212},
+      {"name": "生姜", "amount": 10, "unit": "g", "isOptional": false, "isPantrySeasoning": true, "estimatedKcal": 4},
+      {"name": "小葱", "amount": 15, "unit": "g", "isOptional": false, "isPantrySeasoning": true, "estimatedKcal": 4},
+      {"name": "生抽", "amount": 10, "unit": "ml", "isOptional": false, "isPantrySeasoning": true, "estimatedKcal": 6},
+      {"name": "料酒", "amount": 10, "unit": "ml", "isOptional": true, "isPantrySeasoning": true, "estimatedKcal": 8},
+      {"name": "食用油", "amount": 5, "unit": "ml", "isOptional": true, "isPantrySeasoning": true, "estimatedKcal": 44}
+    ],
+    "steps": [
+      {"index": 1, "instruction": "鸡胸肉表面扎孔，抹生抽、料酒与少许盐腌制十分钟。", "timerSeconds": 600},
+      {"index": 2, "instruction": "电饭煲底刷少许油，铺姜片与葱段，放上鸡胸肉。", "timerSeconds": null},
+      {"index": 3, "instruction": "按煮饭键加热十五分钟，翻面再焖五分钟。", "timerSeconds": 900},
+      {"index": 4, "instruction": "放温后顺纹撕条，可淋锅底原汁食用。", "timerSeconds": null}
+    ],
+    "perServingKcal": 278,
+    "perServingProteinG": 43,
+    "perServingCarbsG": 3,
+    "perServingFatG": 9
+  },
+  {
+    "title": "电饭煲玉米胡萝卜排骨焖饭",
+    "summary": "甜玉米配软糯米饭，一锅搞定蛋白质与碳水。",
+    "baseServings": 1,
+    "prepMinutes": 40,
+    "flavorTags": ["清淡", "咸鲜"],
+    "goalTags": ["均衡"],
+    "includesInstantFood": false,
+    "requiredCookwareCodes": ["rice_cooker"],
+    "ingredients": [
+      {"name": "大米", "amount": 80, "unit": "g", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 276},
+      {"name": "排骨", "amount": 140, "unit": "g", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 240},
+      {"name": "玉米粒", "amount": 50, "unit": "g", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 48},
+      {"name": "胡萝卜", "amount": 50, "unit": "g", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 20},
+      {"name": "生抽", "amount": 15, "unit": "ml", "isOptional": false, "isPantrySeasoning": true, "estimatedKcal": 9},
+      {"name": "生姜", "amount": 8, "unit": "g", "isOptional": true, "isPantrySeasoning": true, "estimatedKcal": 3}
+    ],
+    "steps": [
+      {"index": 1, "instruction": "排骨冷水泡出血水洗净，加姜丝与生抽腌制十五分钟。", "timerSeconds": 900},
+      {"index": 2, "instruction": "胡萝卜切丁，与玉米粒、淘洗好的大米一同入锅。", "timerSeconds": null},
+      {"index": 3, "instruction": "加入正常煮饭水量，铺上排骨开启标准煮饭。", "timerSeconds": 1800},
+      {"index": 4, "instruction": "跳闸后拌匀撒葱花即可。", "timerSeconds": null}
+    ],
+    "perServingKcal": 596,
+    "perServingProteinG": 29,
+    "perServingCarbsG": 78,
+    "perServingFatG": 17
+  },
+  {
+    "title": "电饭煲韩式泡菜肥牛锅",
+    "summary": "酸辣开胃，零厨艺五分钟备菜。",
+    "baseServings": 1,
+    "prepMinutes": 20,
+    "flavorTags": ["酸辣", "重口"],
+    "goalTags": ["均衡", "放纵"],
+    "includesInstantFood": false,
+    "requiredCookwareCodes": ["rice_cooker"],
+    "ingredients": [
+      {"name": "肥牛", "amount": 120, "unit": "g", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 265},
+      {"name": "泡菜", "amount": 100, "unit": "g", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 32},
+      {"name": "嫩豆腐", "amount": 150, "unit": "g", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 85},
+      {"name": "金针菇", "amount": 80, "unit": "g", "isOptional": true, "isPantrySeasoning": false, "estimatedKcal": 22},
+      {"name": "韩式辣酱", "amount": 15, "unit": "g", "isOptional": true, "isPantrySeasoning": true, "estimatedKcal": 32}
+    ],
+    "steps": [
+      {"index": 1, "instruction": "金针菇铺底，依次摆入泡菜、切块嫩豆腐与肥牛卷。", "timerSeconds": null},
+      {"index": 2, "instruction": "加入清水 350ml 与韩式辣酱，按煮粥或快煮键。", "timerSeconds": 720},
+      {"index": 3, "instruction": "肥牛完全变色、汤底沸腾即可关火。", "timerSeconds": null}
+    ],
+    "perServingKcal": 436,
+    "perServingProteinG": 31,
+    "perServingCarbsG": 19,
+    "perServingFatG": 25
+  },
+  {
+    "title": "电饭煲咖喱鸡胸土豆烩饭",
+    "summary": "一颗咖喱块搞定浓郁酱汁，配米饭极下饭。",
+    "baseServings": 1,
+    "prepMinutes": 30,
+    "flavorTags": ["重口", "咸鲜"],
+    "goalTags": ["均衡", "放纵"],
+    "includesInstantFood": true,
+    "requiredCookwareCodes": ["rice_cooker"],
+    "ingredients": [
+      {"name": "鸡胸肉", "amount": 120, "unit": "g", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 142},
+      {"name": "土豆", "amount": 100, "unit": "g", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 77},
+      {"name": "胡萝卜", "amount": 60, "unit": "g", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 24},
+      {"name": "咖喱块", "amount": 25, "unit": "g", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 125},
+      {"name": "即食米饭", "amount": 150, "unit": "g", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 210}
+    ],
+    "steps": [
+      {"index": 1, "instruction": "鸡胸肉、土豆、胡萝卜切小丁入胆，加水没过食材。", "timerSeconds": null},
+      {"index": 2, "instruction": "开启快煮键炖煮十五分钟至土豆软透。", "timerSeconds": 900},
+      {"index": 3, "instruction": "放入咖喱块搅融收浓五分钟，浇在热好的即食米饭上。", "timerSeconds": 300}
+    ],
+    "perServingKcal": 578,
+    "perServingProteinG": 34,
+    "perServingCarbsG": 80,
+    "perServingFatG": 12
+  },
+  {
+    "title": "电蒸锅蒜蓉粉丝虾仁",
+    "summary": "高蛋白低油减脂餐，十分钟上桌。",
+    "baseServings": 1,
+    "prepMinutes": 15,
+    "flavorTags": ["咸鲜", "清淡"],
+    "goalTags": ["减脂", "均衡"],
+    "includesInstantFood": false,
+    "requiredCookwareCodes": ["steamer"],
+    "ingredients": [
+      {"name": "虾仁", "amount": 150, "unit": "g", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 130},
+      {"name": "粉丝", "amount": 40, "unit": "g", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 138},
+      {"name": "大蒜", "amount": 15, "unit": "g", "isOptional": false, "isPantrySeasoning": true, "estimatedKcal": 20},
+      {"name": "生抽", "amount": 12, "unit": "ml", "isOptional": false, "isPantrySeasoning": true, "estimatedKcal": 7},
+      {"name": "食用油", "amount": 5, "unit": "ml", "isOptional": true, "isPantrySeasoning": true, "estimatedKcal": 44}
+    ],
+    "steps": [
+      {"index": 1, "instruction": "粉丝温水泡软铺盘底，摆上解冻沥干的虾仁。", "timerSeconds": 300},
+      {"index": 2, "instruction": "蒜末拌生抽与少许油淋在虾仁表面。", "timerSeconds": null},
+      {"index": 3, "instruction": "电蒸锅上汽后大火蒸八分钟即可。", "timerSeconds": 480}
+    ],
+    "perServingKcal": 339,
+    "perServingProteinG": 29,
+    "perServingCarbsG": 38,
+    "perServingFatG": 7
+  },
+  {
+    "title": "电蒸锅嫩豆腐虾仁蒸蛋",
+    "summary": "滑嫩低卡高蛋白，适合减脂晚餐或清淡养胃。",
+    "baseServings": 1,
+    "prepMinutes": 18,
+    "flavorTags": ["清淡", "咸鲜"],
+    "goalTags": ["减脂", "均衡"],
+    "includesInstantFood": false,
+    "requiredCookwareCodes": ["steamer"],
+    "ingredients": [
+      {"name": "鸡蛋", "amount": 2, "unit": "个", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 143},
+      {"name": "嫩豆腐", "amount": 150, "unit": "g", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 82},
+      {"name": "虾仁", "amount": 60, "unit": "g", "isOptional": true, "isPantrySeasoning": false, "estimatedKcal": 52},
+      {"name": "生抽", "amount": 10, "unit": "ml", "isOptional": false, "isPantrySeasoning": true, "estimatedKcal": 6},
+      {"name": "香油", "amount": 3, "unit": "ml", "isOptional": true, "isPantrySeasoning": true, "estimatedKcal": 26}
+    ],
+    "steps": [
+      {"index": 1, "instruction": "嫩豆腐切片铺入深碗。", "timerSeconds": null},
+      {"index": 2, "instruction": "鸡蛋打散加 1.5 倍温水搅匀撇去浮沫，倒入碗中。", "timerSeconds": null},
+      {"index": 3, "instruction": "盖耐热盘或保鲜膜扎孔，电蒸锅蒸十分钟。", "timerSeconds": 600},
+      {"index": 4, "instruction": "放上虾仁再蒸三分钟，出锅淋生抽与香油。", "timerSeconds": 180}
+    ],
+    "perServingKcal": 309,
+    "perServingProteinG": 31,
+    "perServingCarbsG": 7,
+    "perServingFatG": 17
+  },
+  {
+    "title": "电蒸锅贝贝南瓜鸡肉西兰花拼盘",
+    "summary": "标准减脂一盘蒸，零额外烹调油，碳蛋纤全齐。",
+    "baseServings": 1,
+    "prepMinutes": 20,
+    "flavorTags": ["清淡"],
+    "goalTags": ["减脂"],
+    "includesInstantFood": false,
+    "requiredCookwareCodes": ["steamer"],
+    "ingredients": [
+      {"name": "贝贝南瓜", "amount": 150, "unit": "g", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 120},
+      {"name": "鸡胸肉", "amount": 140, "unit": "g", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 165},
+      {"name": "西兰花", "amount": 120, "unit": "g", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 41},
+      {"name": "油醋汁", "amount": 15, "unit": "ml", "isOptional": true, "isPantrySeasoning": true, "estimatedKcal": 18}
+    ],
+    "steps": [
+      {"index": 1, "instruction": "贝贝南瓜切块先入蒸锅蒸十分钟。", "timerSeconds": 600},
+      {"index": 2, "instruction": "鸡胸肉切薄片撒黑胡椒，与西兰花一起放入再蒸八分钟。", "timerSeconds": 480},
+      {"index": 3, "instruction": "装盘后蘸低脂油醋汁食用。", "timerSeconds": null}
+    ],
+    "perServingKcal": 344,
+    "perServingProteinG": 38,
+    "perServingCarbsG": 36,
+    "perServingFatG": 5
+  },
+  {
+    "title": "电蒸锅剁椒金针菇巴沙鱼",
+    "summary": "无刺高蛋白鱼柳配酸辣剁椒，极低脂肪。",
+    "baseServings": 1,
+    "prepMinutes": 16,
+    "flavorTags": ["酸辣", "重口"],
+    "goalTags": ["减脂", "均衡"],
+    "includesInstantFood": false,
+    "requiredCookwareCodes": ["steamer"],
+    "ingredients": [
+      {"name": "巴沙鱼", "amount": 180, "unit": "g", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 162},
+      {"name": "金针菇", "amount": 100, "unit": "g", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 28},
+      {"name": "剁椒", "amount": 25, "unit": "g", "isOptional": false, "isPantrySeasoning": true, "estimatedKcal": 22},
+      {"name": "生抽", "amount": 10, "unit": "ml", "isOptional": false, "isPantrySeasoning": true, "estimatedKcal": 6},
+      {"name": "生姜", "amount": 6, "unit": "g", "isOptional": true, "isPantrySeasoning": true, "estimatedKcal": 2}
+    ],
+    "steps": [
+      {"index": 1, "instruction": "巴沙鱼切块吸干水分，金针菇去根铺盘底。", "timerSeconds": null},
+      {"index": 2, "instruction": "摆上鱼块、姜丝与剁椒，淋一勺生抽。", "timerSeconds": null},
+      {"index": 3, "instruction": "电蒸锅蒸十二分钟出锅撒葱花。", "timerSeconds": 720}
+    ],
+    "perServingKcal": 220,
+    "perServingProteinG": 30,
+    "perServingCarbsG": 11,
+    "perServingFatG": 6
+  },
+  {
+    "title": "升级版芝士番茄辛拉面",
+    "summary": "速食泡面混搭生鲜番茄与鸡蛋，浓汤满足感翻倍。",
+    "baseServings": 1,
+    "prepMinutes": 10,
+    "flavorTags": ["酸辣", "重口"],
+    "goalTags": ["放纵", "均衡"],
+    "includesInstantFood": true,
+    "requiredCookwareCodes": ["soup_pot"],
+    "ingredients": [
+      {"name": "方便面", "amount": 1, "unit": "袋", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 480},
+      {"name": "番茄", "amount": 1, "unit": "个", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 28},
+      {"name": "鸡蛋", "amount": 1, "unit": "个", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 72},
+      {"name": "芝士片", "amount": 1, "unit": "个", "isOptional": true, "isPantrySeasoning": false, "estimatedKcal": 65},
+      {"name": "生菜", "amount": 50, "unit": "g", "isOptional": true, "isPantrySeasoning": false, "estimatedKcal": 9}
+    ],
+    "steps": [
+      {"index": 1, "instruction": "番茄切丁加 500ml 水与三分之二调料包煮出红汤。", "timerSeconds": 180},
+      {"index": 2, "instruction": "下面饼煮三分钟，打入整颗鸡蛋小火闷至半熟。", "timerSeconds": 180},
+      {"index": 3, "instruction": "放入生菜烫软，盖上芝士片融化即可关火。", "timerSeconds": 60}
+    ],
+    "perServingKcal": 654,
+    "perServingProteinG": 22,
+    "perServingCarbsG": 78,
+    "perServingFatG": 27
+  },
+  {
+    "title": "速冻水饺紫菜酸汤锅",
+    "summary": "十分钟热乎简餐，清掉冰箱里的青菜与冻饺。",
+    "baseServings": 1,
+    "prepMinutes": 10,
+    "flavorTags": ["酸辣", "咸鲜"],
+    "goalTags": ["均衡"],
+    "includesInstantFood": true,
+    "requiredCookwareCodes": ["soup_pot"],
+    "ingredients": [
+      {"name": "水饺", "amount": 200, "unit": "g", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 450},
+      {"name": "紫菜蛋花汤", "amount": 1, "unit": "袋", "isOptional": true, "isPantrySeasoning": false, "estimatedKcal": 35},
+      {"name": "青菜", "amount": 80, "unit": "g", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 15},
+      {"name": "陈醋", "amount": 15, "unit": "ml", "isOptional": false, "isPantrySeasoning": true, "estimatedKcal": 5},
+      {"name": "生抽", "amount": 10, "unit": "ml", "isOptional": false, "isPantrySeasoning": true, "estimatedKcal": 6}
+    ],
+    "steps": [
+      {"index": 1, "instruction": "大碗内放陈醋、生抽、紫菜汤块与少许辣椒油。", "timerSeconds": null},
+      {"index": 2, "instruction": "奶锅水沸后下速冻水饺煮熟，出锅前一分钟丢入青菜。", "timerSeconds": 420},
+      {"index": 3, "instruction": "舀两勺饺子原汤冲开料碗，捞入饺子与青菜。", "timerSeconds": null}
+    ],
+    "perServingKcal": 511,
+    "perServingProteinG": 19,
+    "perServingCarbsG": 64,
+    "perServingFatG": 18
+  },
+  {
+    "title": "即食鸡胸肉黄瓜麻酱荞麦面",
+    "summary": "高蛋白快手拌面，煮面六分钟搞定减脂午餐。",
+    "baseServings": 1,
+    "prepMinutes": 10,
+    "flavorTags": ["咸鲜", "酸辣"],
+    "goalTags": ["减脂", "均衡"],
+    "includesInstantFood": true,
+    "requiredCookwareCodes": ["soup_pot"],
+    "ingredients": [
+      {"name": "荞麦面", "amount": 70, "unit": "g", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 240},
+      {"name": "即食鸡胸肉", "amount": 100, "unit": "g", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 125},
+      {"name": "黄瓜", "amount": 80, "unit": "g", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 13},
+      {"name": "芝麻酱", "amount": 10, "unit": "g", "isOptional": true, "isPantrySeasoning": true, "estimatedKcal": 59},
+      {"name": "生抽", "amount": 12, "unit": "ml", "isOptional": false, "isPantrySeasoning": true, "estimatedKcal": 7},
+      {"name": "陈醋", "amount": 10, "unit": "ml", "isOptional": false, "isPantrySeasoning": true, "estimatedKcal": 3}
+    ],
+    "steps": [
+      {"index": 1, "instruction": "荞麦面沸水煮六分钟，捞出过凉白开沥干。", "timerSeconds": 360},
+      {"index": 2, "instruction": "黄瓜切丝，即食鸡胸肉撕条。", "timerSeconds": null},
+      {"index": 3, "instruction": "芝麻酱加温水、生抽与陈醋澥开，淋在面上拌匀。", "timerSeconds": null}
+    ],
+    "perServingKcal": 447,
+    "perServingProteinG": 35,
+    "perServingCarbsG": 56,
+    "perServingFatG": 9
+  },
+  {
+    "title": "免开火金枪鱼玉米吐司三明治",
+    "summary": "五分钟免开火早餐或轻食午餐，直接组装。",
+    "baseServings": 1,
+    "prepMinutes": 5,
+    "flavorTags": ["清淡", "咸鲜"],
+    "goalTags": ["减脂", "均衡"],
+    "includesInstantFood": true,
+    "requiredCookwareCodes": ["no_cook"],
+    "ingredients": [
+      {"name": "全麦吐司", "amount": 2, "unit": "个", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 190},
+      {"name": "金枪鱼罐头", "amount": 80, "unit": "g", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 95},
+      {"name": "生菜", "amount": 40, "unit": "g", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 7},
+      {"name": "番茄", "amount": 60, "unit": "g", "isOptional": true, "isPantrySeasoning": false, "estimatedKcal": 11},
+      {"name": "沙拉酱", "amount": 10, "unit": "g", "isOptional": true, "isPantrySeasoning": true, "estimatedKcal": 30}
+    ],
+    "steps": [
+      {"index": 1, "instruction": "金枪鱼罐头沥干汁水，拌入少许低脂沙拉酱与黑胡椒。", "timerSeconds": null},
+      {"index": 2, "instruction": "吐司上依次铺生菜、番茄片与金枪鱼馅，盖另一片对切。", "timerSeconds": null}
+    ],
+    "perServingKcal": 333,
+    "perServingProteinG": 26,
+    "perServingCarbsG": 39,
+    "perServingFatG": 7
+  },
+  {
+    "title": "免开火无糖酸奶燕麦水果碗",
+    "summary": "快手高纤代餐，适合 16-8 开食第一餐。",
+    "baseServings": 1,
+    "prepMinutes": 5,
+    "flavorTags": ["清淡"],
+    "goalTags": ["减脂", "均衡"],
+    "includesInstantFood": true,
+    "requiredCookwareCodes": ["no_cook"],
+    "ingredients": [
+      {"name": "酸奶", "amount": 180, "unit": "g", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 135},
+      {"name": "即食燕麦", "amount": 35, "unit": "g", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 130},
+      {"name": "香蕉", "amount": 80, "unit": "g", "isOptional": true, "isPantrySeasoning": false, "estimatedKcal": 72},
+      {"name": "蓝莓", "amount": 40, "unit": "g", "isOptional": true, "isPantrySeasoning": false, "estimatedKcal": 23},
+      {"name": "坚果", "amount": 15, "unit": "g", "isOptional": true, "isPantrySeasoning": false, "estimatedKcal": 89}
+    ],
+    "steps": [
+      {"index": 1, "instruction": "无糖酸奶倒入碗底，铺上即食燕麦。", "timerSeconds": null},
+      {"index": 2, "instruction": "香蕉切片，与蓝莓、坚果均匀码放表面即可。", "timerSeconds": null}
+    ],
+    "perServingKcal": 449,
+    "perServingProteinG": 16,
+    "perServingCarbsG": 56,
+    "perServingFatG": 17
+  },
+  {
+    "title": "微波炉滑蛋即食鸡胸拌饭",
+    "summary": "宿舍租房神器，仅需微波炉五分钟出餐。",
+    "baseServings": 1,
+    "prepMinutes": 6,
+    "flavorTags": ["咸鲜", "清淡"],
+    "goalTags": ["减脂", "均衡"],
+    "includesInstantFood": true,
+    "requiredCookwareCodes": ["microwave"],
+    "ingredients": [
+      {"name": "即食米饭", "amount": 150, "unit": "g", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 210},
+      {"name": "鸡蛋", "amount": 2, "unit": "个", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 143},
+      {"name": "即食鸡胸肉", "amount": 80, "unit": "g", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 100},
+      {"name": "生抽", "amount": 10, "unit": "ml", "isOptional": false, "isPantrySeasoning": true, "estimatedKcal": 6},
+      {"name": "海苔碎", "amount": 5, "unit": "g", "isOptional": true, "isPantrySeasoning": true, "estimatedKcal": 15}
+    ],
+    "steps": [
+      {"index": 1, "instruction": "即食米饭高火加热两分钟。", "timerSeconds": 120},
+      {"index": 2, "instruction": "鸡蛋加两勺水打散，放鸡胸肉丁微波高火叮 90 秒，中途搅散一次。", "timerSeconds": 90},
+      {"index": 3, "instruction": "盖在米饭上淋生抽、撒海苔碎拌匀。", "timerSeconds": null}
+    ],
+    "perServingKcal": 474,
+    "perServingProteinG": 37,
+    "perServingCarbsG": 49,
+    "perServingFatG": 13
+  },
+  {
+    "title": "微波炉照烧嫩豆腐盖饭",
+    "summary": "低脂植物蛋白快手餐，零油烟。",
+    "baseServings": 1,
+    "prepMinutes": 8,
+    "flavorTags": ["咸鲜"],
+    "goalTags": ["减脂", "均衡"],
+    "includesInstantFood": true,
+    "requiredCookwareCodes": ["microwave"],
+    "ingredients": [
+      {"name": "嫩豆腐", "amount": 200, "unit": "g", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 110},
+      {"name": "即食米饭", "amount": 140, "unit": "g", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 196},
+      {"name": "照烧汁", "amount": 20, "unit": "ml", "isOptional": false, "isPantrySeasoning": true, "estimatedKcal": 32},
+      {"name": "小葱", "amount": 10, "unit": "g", "isOptional": true, "isPantrySeasoning": true, "estimatedKcal": 3}
+    ],
+    "steps": [
+      {"index": 1, "instruction": "嫩豆腐切块沥水，淋照烧汁高火微波三分钟。", "timerSeconds": 180},
+      {"index": 2, "instruction": "即食米饭加热两分钟，倒扣豆腐与汤汁，撒葱花。", "timerSeconds": 120}
+    ],
+    "perServingKcal": 341,
+    "perServingProteinG": 17,
+    "perServingCarbsG": 51,
+    "perServingFatG": 7
+  },
+  {
+    "title": "经典番茄炒蛋",
+    "summary": "国民清库存常青树，酸甜下饭。",
+    "baseServings": 1,
+    "prepMinutes": 10,
+    "flavorTags": ["咸鲜", "酸辣"],
+    "goalTags": ["均衡", "减脂"],
+    "includesInstantFood": false,
+    "requiredCookwareCodes": ["wok"],
+    "ingredients": [
+      {"name": "番茄", "amount": 200, "unit": "g", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 36},
+      {"name": "鸡蛋", "amount": 2, "unit": "个", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 143},
+      {"name": "食用油", "amount": 10, "unit": "ml", "isOptional": false, "isPantrySeasoning": true, "estimatedKcal": 88},
+      {"name": "食盐", "amount": 2, "unit": "g", "isOptional": false, "isPantrySeasoning": true, "estimatedKcal": 0},
+      {"name": "小葱", "amount": 10, "unit": "g", "isOptional": true, "isPantrySeasoning": true, "estimatedKcal": 3}
+    ],
+    "steps": [
+      {"index": 1, "instruction": "鸡蛋打散，热锅下少许油滑炒成型后盛出。", "timerSeconds": 90},
+      {"index": 2, "instruction": "余油下番茄块炒软出沙，加盐调味。", "timerSeconds": 180},
+      {"index": 3, "instruction": "倒回鸡蛋翻匀，撒葱花出锅。", "timerSeconds": 60}
+    ],
+    "perServingKcal": 270,
+    "perServingProteinG": 15,
+    "perServingCarbsG": 10,
+    "perServingFatG": 19
+  },
+  {
+    "title": "黑椒口蘑煎鸡胸",
+    "summary": "低脂香煎人气王，口蘑爆汁鲜甜。",
+    "baseServings": 1,
+    "prepMinutes": 14,
+    "flavorTags": ["咸鲜", "清淡"],
+    "goalTags": ["减脂", "均衡"],
+    "includesInstantFood": false,
+    "requiredCookwareCodes": ["nonstick_pan"],
+    "ingredients": [
+      {"name": "鸡胸肉", "amount": 160, "unit": "g", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 189},
+      {"name": "口蘑", "amount": 120, "unit": "g", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 28},
+      {"name": "西兰花", "amount": 80, "unit": "g", "isOptional": true, "isPantrySeasoning": false, "estimatedKcal": 27},
+      {"name": "食用油", "amount": 8, "unit": "ml", "isOptional": false, "isPantrySeasoning": true, "estimatedKcal": 71},
+      {"name": "黑胡椒", "amount": 3, "unit": "g", "isOptional": false, "isPantrySeasoning": true, "estimatedKcal": 6},
+      {"name": "生抽", "amount": 10, "unit": "ml", "isOptional": false, "isPantrySeasoning": true, "estimatedKcal": 6}
+    ],
+    "steps": [
+      {"index": 1, "instruction": "鸡胸肉切骰子块，加生抽与黑胡椒拌匀。", "timerSeconds": null},
+      {"index": 2, "instruction": "不粘锅刷油，中火煎鸡丁至表面微焦盛出。", "timerSeconds": 240},
+      {"index": 3, "instruction": "口蘑切片干煎出汁，倒回鸡丁与焯熟西兰花翻匀撒黑胡椒。", "timerSeconds": 240}
+    ],
+    "perServingKcal": 327,
+    "perServingProteinG": 43,
+    "perServingCarbsG": 11,
+    "perServingFatG": 12
+  },
+  {
+    "title": "洋葱肥牛寿喜烧盖饭",
+    "summary": "日式快手招牌，十二分钟复刻连锁店口味。",
+    "baseServings": 1,
+    "prepMinutes": 15,
+    "flavorTags": ["咸鲜"],
+    "goalTags": ["均衡", "放纵"],
+    "includesInstantFood": false,
+    "requiredCookwareCodes": ["nonstick_pan"],
+    "ingredients": [
+      {"name": "肥牛", "amount": 130, "unit": "g", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 286},
+      {"name": "洋葱", "amount": 90, "unit": "g", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 36},
+      {"name": "米饭", "amount": 150, "unit": "g", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 175},
+      {"name": "鸡蛋", "amount": 1, "unit": "个", "isOptional": true, "isPantrySeasoning": false, "estimatedKcal": 72},
+      {"name": "生抽", "amount": 15, "unit": "ml", "isOptional": false, "isPantrySeasoning": true, "estimatedKcal": 9},
+      {"name": "白糖", "amount": 6, "unit": "g", "isOptional": true, "isPantrySeasoning": true, "estimatedKcal": 24}
+    ],
+    "steps": [
+      {"index": 1, "instruction": "肥牛焯水撇沫捞出，洋葱切丝。", "timerSeconds": 120},
+      {"index": 2, "instruction": "锅中少油炒软洋葱，加 100ml 水、生抽与白糖煮沸。", "timerSeconds": 180},
+      {"index": 3, "instruction": "下肥牛收汁两分钟，铺在热米饭上可配温泉蛋。", "timerSeconds": 120}
+    ],
+    "perServingKcal": 602,
+    "perServingProteinG": 31,
+    "perServingCarbsG": 56,
+    "perServingFatG": 27
+  },
+  {
+    "title": "老干妈蛋炒隔夜饭",
+    "summary": "专治冰箱剩饭与零散边角料，十分钟解决饥饿。",
+    "baseServings": 1,
+    "prepMinutes": 10,
+    "flavorTags": ["重口", "咸鲜"],
+    "goalTags": ["放纵", "均衡"],
+    "includesInstantFood": false,
+    "requiredCookwareCodes": ["wok"],
+    "ingredients": [
+      {"name": "米饭", "amount": 180, "unit": "g", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 210},
+      {"name": "鸡蛋", "amount": 2, "unit": "个", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 143},
+      {"name": "火腿", "amount": 40, "unit": "g", "isOptional": true, "isPantrySeasoning": false, "estimatedKcal": 92},
+      {"name": "老干妈", "amount": 18, "unit": "g", "isOptional": false, "isPantrySeasoning": true, "estimatedKcal": 115},
+      {"name": "小葱", "amount": 10, "unit": "g", "isOptional": true, "isPantrySeasoning": true, "estimatedKcal": 3}
+    ],
+    "steps": [
+      {"index": 1, "instruction": "锅中直接舀一勺老干妈红油炒散鸡蛋液。", "timerSeconds": 90},
+      {"index": 2, "instruction": "倒入火腿丁与隔夜米饭大火压散翻炒三分钟。", "timerSeconds": 180},
+      {"index": 3, "instruction": "撒葱花点少许生抽颠锅出香。", "timerSeconds": 60}
+    ],
+    "perServingKcal": 563,
+    "perServingProteinG": 22,
+    "perServingCarbsG": 52,
+    "perServingFatG": 29
+  },
+  {
+    "title": "滑蛋虾仁",
+    "summary": "八分钟快手高蛋白粤式家常菜，鲜嫩清淡。",
+    "baseServings": 1,
+    "prepMinutes": 8,
+    "flavorTags": ["清淡", "咸鲜"],
+    "goalTags": ["减脂", "均衡"],
+    "includesInstantFood": false,
+    "requiredCookwareCodes": ["nonstick_pan"],
+    "ingredients": [
+      {"name": "虾仁", "amount": 120, "unit": "g", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 104},
+      {"name": "鸡蛋", "amount": 2, "unit": "个", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 143},
+      {"name": "食用油", "amount": 8, "unit": "ml", "isOptional": false, "isPantrySeasoning": true, "estimatedKcal": 71},
+      {"name": "小葱", "amount": 8, "unit": "g", "isOptional": true, "isPantrySeasoning": true, "estimatedKcal": 2}
+    ],
+    "steps": [
+      {"index": 1, "instruction": "虾仁加少许盐与白胡椒拌匀，热锅炒至变色卷曲。", "timerSeconds": 120},
+      {"index": 2, "instruction": "鸡蛋加一勺水打散倒入锅中，转小火从边缘轻推至半凝固。", "timerSeconds": 90},
+      {"index": 3, "instruction": "关火利用余温焖十秒，撒葱花盛盘。", "timerSeconds": null}
+    ],
+    "perServingKcal": 320,
+    "perServingProteinG": 35,
+    "perServingCarbsG": 2,
+    "perServingFatG": 18
+  },
+  {
+    "title": "手撕包菜炒鸡蛋",
+    "summary": "高性价比清脆素菜升级版，低卡饱腹。",
+    "baseServings": 1,
+    "prepMinutes": 10,
+    "flavorTags": ["咸鲜", "酸辣"],
+    "goalTags": ["减脂", "均衡"],
+    "includesInstantFood": false,
+    "requiredCookwareCodes": ["wok"],
+    "ingredients": [
+      {"name": "包菜", "amount": 220, "unit": "g", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 53},
+      {"name": "鸡蛋", "amount": 2, "unit": "个", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 143},
+      {"name": "大蒜", "amount": 10, "unit": "g", "isOptional": false, "isPantrySeasoning": true, "estimatedKcal": 13},
+      {"name": "食用油", "amount": 8, "unit": "ml", "isOptional": false, "isPantrySeasoning": true, "estimatedKcal": 71},
+      {"name": "生抽", "amount": 12, "unit": "ml", "isOptional": false, "isPantrySeasoning": true, "estimatedKcal": 7},
+      {"name": "陈醋", "amount": 8, "unit": "ml", "isOptional": true, "isPantrySeasoning": true, "estimatedKcal": 2}
+    ],
+    "steps": [
+      {"index": 1, "instruction": "包菜手撕成块沥干，鸡蛋炒熟盛出。", "timerSeconds": 90},
+      {"index": 2, "instruction": "蒜片爆香，大火快炒包菜两分钟至微断生。", "timerSeconds": 120},
+      {"index": 3, "instruction": "倒回鸡蛋，沿锅边淋生抽与陈醋翻匀出锅。", "timerSeconds": 45}
+    ],
+    "perServingKcal": 289,
+    "perServingProteinG": 17,
+    "perServingCarbsG": 14,
+    "perServingFatG": 18
+  },
+  {
+    "title": "空气炸锅蒜香孜然鸡翅土豆",
+    "summary": "外焦里嫩免看火，中途翻一次面即可。",
+    "baseServings": 1,
+    "prepMinutes": 25,
+    "flavorTags": ["重口", "咸鲜"],
+    "goalTags": ["放纵", "均衡"],
+    "includesInstantFood": false,
+    "requiredCookwareCodes": ["air_fryer"],
+    "ingredients": [
+      {"name": "鸡翅中", "amount": 180, "unit": "g", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 340},
+      {"name": "土豆", "amount": 120, "unit": "g", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 92},
+      {"name": "生抽", "amount": 15, "unit": "ml", "isOptional": false, "isPantrySeasoning": true, "estimatedKcal": 9},
+      {"name": "蚝油", "amount": 10, "unit": "ml", "isOptional": true, "isPantrySeasoning": true, "estimatedKcal": 10},
+      {"name": "孜然", "amount": 3, "unit": "g", "isOptional": true, "isPantrySeasoning": true, "estimatedKcal": 11}
+    ],
+    "steps": [
+      {"index": 1, "instruction": "鸡翅两面划刀，土豆切滚刀块，拌生抽、蚝油与孜然腌十五分钟。", "timerSeconds": 900},
+      {"index": 2, "instruction": "平铺入空气炸锅，180 度烤十分钟。", "timerSeconds": 600},
+      {"index": 3, "instruction": "翻面再烤八分钟至表皮金黄微脆。", "timerSeconds": 480}
+    ],
+    "perServingKcal": 462,
+    "perServingProteinG": 33,
+    "perServingCarbsG": 26,
+    "perServingFatG": 24
+  }
+]

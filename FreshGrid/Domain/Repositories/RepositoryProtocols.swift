@@ -1,0 +1,83 @@
+import Foundation
+
+@MainActor
+protocol InventoryRepositoryProtocol {
+    func fetchZones(includeArchived: Bool) throws -> [StorageZone]
+    func saveZone(_ zone: StorageZone) throws
+    func reorderZones(_ orderedZones: [StorageZone]) throws
+    func archiveZone(_ zone: StorageZone, migrateItemsTo targetZone: StorageZone?) throws
+
+    func fetchActiveItems() throws -> [InventoryItem]
+    func fetchExpiringItems(withinDays days: Int) throws -> [InventoryItem]
+    func fetchItem(id: UUID) throws -> InventoryItem?
+    func addItem(_ item: InventoryItem) throws
+    func updateItem(_ item: InventoryItem, logAction: InventoryActivityAction?, delta: Double?) throws
+    func markConsumed(_ item: InventoryItem) throws
+    func markDiscarded(_ item: InventoryItem) throws
+    func applyDeductions(_ candidates: [DeductionCandidate]) throws
+    func searchActiveItems(query: String) throws -> [InventoryItem]
+}
+
+@MainActor
+protocol BarcodeRepositoryProtocol {
+    func findLocal(barcode: String) throws -> BarcodeCatalogEntry?
+    func upsertLocal(from item: InventoryItem, source: BarcodeSource) throws
+    func upsertLocal(result: BarcodeLookupResult) throws
+}
+
+@MainActor
+protocol CookwareRepositoryProtocol {
+    func fetchAll() throws -> [CookwareItem]
+    func fetchOwnedCodes() throws -> Set<String>
+    func toggleOwned(_ cookware: CookwareItem) throws
+    func addCustom(name: String, category: CookwareCategory, iconName: String) throws -> CookwareItem
+    func deleteCustom(_ cookware: CookwareItem) throws
+}
+
+@MainActor
+protocol RecipeRepositoryProtocol {
+    func fetchAll() throws -> [Recipe]
+    func fetchRecipe(id: UUID) throws -> Recipe?
+    func saveGeneratedRecipe(_ snapshot: RecipeSnapshot, favorite: Bool) throws -> Recipe
+    func toggleFavorite(id: UUID) throws
+    func incrementCookedCount(id: UUID) throws
+    func searchRecipes(query: String) throws -> [Recipe]
+}
+
+@MainActor
+protocol MealPlanRepositoryProtocol {
+    func fetchEntries(for dateKey: String) throws -> [MealPlanEntry]
+    func ensureDefaultSlots(for dateKey: String) throws -> [MealPlanEntry]
+    func setSkipped(dateKey: String, slot: MealSlot, isSkipped: Bool) throws
+    func assignRecipe(dateKey: String, slot: MealSlot, recipe: RecipeSnapshot, servings: Double, markCompleted: Bool, deducted: Bool) throws
+    func assignCustomMeal(dateKey: String, slot: MealSlot, title: String, nutrition: NutritionSnapshot, markCompleted: Bool) throws
+    func setCompleted(entry: MealPlanEntry, isCompleted: Bool) throws
+    func clearMeal(entry: MealPlanEntry) throws
+}
+
+@MainActor
+protocol SettingsRepositoryProtocol {
+    func fetchOrCreateSettings() throws -> UserProfileSettings
+    func saveSettings() throws
+}
+
+protocol OpenFoodFactsServiceProtocol: Sendable {
+    func lookup(barcode: String) async throws -> BarcodeLookupResult?
+}
+
+protocol AIServiceProtocol: Sendable {
+    func testConnection() async throws -> (latencyMs: Int, model: String)
+    func estimateShelfLifeDays(name: String, itemKind: InventoryItemKind, zoneType: StorageZoneType, isOpened: Bool) async throws -> Int
+    func recognizeItems(imagesJPEGData: [Data], barcodeHint: String?) async throws -> [RecognizedItemDraft]
+    func parseReceipt(imagesJPEGData: [Data]) async throws -> (merchant: String?, items: [RecognizedItemDraft])
+    func recommendRecipes(
+        inventory: [InventoryItemSnapshot],
+        ownedCookwareNames: [String],
+        filter: RecommendationFilter,
+        remainingDailyBudget: NutritionSnapshot?
+    ) async throws -> [RecipeSnapshot]
+}
+
+protocol CutoutServiceProtocol: Sendable {
+    func generateCutoutPNG(from imageData: Data) async -> (data: Data, usedForegroundMask: Bool)
+}

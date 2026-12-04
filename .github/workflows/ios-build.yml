@@ -1,0 +1,170 @@
+name: iOS Build and Unsigned IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 构建模式
+        required: true
+        default: both
+        type: choice
+        options:
+          - both
+          - ipa-only
+          - test-only
+      keep_cloudkit_entitlements:
+        description: 保留 CloudKit 权限，仅付费开发者账号勾选，免费自签保持关闭
+        required: false
+        default: false
+        type: boolean
+  push:
+    branches: [main]
+    paths-ignore:
+      - "docs/**"
+      - "*.md"
+      - ".gitignore"
+  pull_request:
+    paths-ignore:
+      - "docs/**"
+      - "*.md"
+      - ".gitignore"
+
+concurrency:
+  group: ios-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-ios:
+    name: Build and Package on macOS 26
+    runs-on: macos-26
+    timeout-minutes: 35
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Inspect Xcode and SDKs
+        run: |
+          mkdir -p "$PWD/build"
+          ls -d /Applications/Xcode*.app || true
+          xcodebuild -version
+          xcodebuild -showsdks | grep -i iphone || true
+
+      - name: Install XcodeGen
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install xcodegen
+          fi
+          xcodegen --version
+
+      - name: Generate Xcode project
+        run: xcodegen generate --spec project.yml
+
+      - name: Run unit tests on iOS Simulator
+        if: ${{ inputs.mode != 'ipa-only' }}
+        shell: bash
+        run: |
+          set -o pipefail
+          SIM_INFO=$(xcrun simctl list devices available -j | python3 -c '
+          import json, re, sys
+          data = json.load(sys.stdin).get("devices", {})
+          def runtime_key(name):
+              nums = [int(x) for x in re.findall(r"\d+", name)]
+              return nums or [0]
+          for rt in sorted(data.keys(), key=runtime_key, reverse=True):
+              if "iOS" not in rt:
+                  continue
+              for dev in data[rt]:
+                  if dev.get("isAvailable") and "iPhone" in dev.get("name", ""):
+                      udid = dev["udid"]
+                      name = dev["name"]
+                      print(f"{udid}|{name}|{rt}")
+                      sys.exit(0)
+          sys.exit(1)
+          ')
+          SIM_UDID="${SIM_INFO%%|*}"
+          echo "Using simulator: $SIM_INFO"
+          echo "### Simulator" >> "$GITHUB_STEP_SUMMARY"
+          echo "- \`$SIM_INFO\`" >> "$GITHUB_STEP_SUMMARY"
+
+          xcodebuild test \
+            -project FreshGrid.xcodeproj \
+            -scheme FreshGrid \
+            -configuration Debug \
+            -destination "platform=iOS Simulator,id=${SIM_UDID}" \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGN_ENTITLEMENTS="" \
+            2>&1 | tee "$PWD/build/test.log"
+
+      - name: Build unsigned iOS archive
+        if: ${{ inputs.mode != 'test-only' }}
+        shell: bash
+        run: |
+          set -o pipefail
+          ENTITLEMENTS_ARGS=()
+          if [ "${{ inputs.keep_cloudkit_entitlements }}" != "true" ]; then
+            ENTITLEMENTS_ARGS+=("CODE_SIGN_ENTITLEMENTS=")
+            echo "Building without CloudKit entitlements for free Apple ID sideloading."
+          else
+            echo "Keeping CloudKit entitlements for paid Apple Developer signing."
+          fi
+
+          xcodebuild archive \
+            -project FreshGrid.xcodeproj \
+            -scheme FreshGrid \
+            -configuration Release \
+            -sdk iphoneos \
+            -archivePath "$PWD/build/FreshGrid.xcarchive" \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            "${ENTITLEMENTS_ARGS[@]}" \
+            2>&1 | tee "$PWD/build/archive.log"
+
+      - name: Package unsigned IPA
+        if: ${{ inputs.mode != 'test-only' }}
+        shell: bash
+        run: |
+          APP_PATH="$PWD/build/FreshGrid.xcarchive/Products/Applications/FreshGrid.app"
+          test -d "$APP_PATH"
+          test -f "$APP_PATH/Info.plist"
+          test -f "$APP_PATH/Seed/ShelfLifeRules.json"
+          test -f "$APP_PATH/Seed/SeedRecipes.json"
+
+          rm -rf "$PWD/build/Payload" "$PWD/build/FreshGrid-unsigned.ipa"
+          mkdir -p "$PWD/build/Payload"
+          cp -R "$APP_PATH" "$PWD/build/Payload/"
+          (cd "$PWD/build" && zip -qry "FreshGrid-unsigned.ipa" Payload)
+          rm -rf "$PWD/build/Payload"
+
+          ls -lh "$PWD/build/FreshGrid-unsigned.ipa"
+          echo "### Unsigned IPA" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Generated \`FreshGrid-unsigned.ipa\` ($(du -h "$PWD/build/FreshGrid-unsigned.ipa" | cut -f1))" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Summarize compiler errors on failure
+        if: failure()
+        shell: bash
+        run: |
+          echo "### Compiler Errors Summary" >> "$GITHUB_STEP_SUMMARY"
+          echo '```text' >> "$GITHUB_STEP_SUMMARY"
+          grep -E "(error:|fatal error:|Testing failed|ARCHIVE FAILED)" "$PWD/build/"*.log 2>/dev/null | head -n 80 >> "$GITHUB_STEP_SUMMARY" || echo "No matched error line; download ios-build-logs artifact." >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload unsigned IPA artifact
+        if: ${{ success() && inputs.mode != 'test-only' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: FreshGrid-unsigned-ipa
+          path: build/FreshGrid-unsigned.ipa
+          retention-days: 14
+
+      - name: Upload build logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-build-logs
+          path: build/*.log
+          retention-days: 7
+          if-no-files-found: ignore

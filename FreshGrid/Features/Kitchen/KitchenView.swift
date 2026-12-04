@@ -1,0 +1,197 @@
+import SwiftUI
+
+struct KitchenView: View {
+    @Environment(AppContainer.self) private var container
+
+    @State private var ownedCookwareCount: Int = 0
+    @State private var totalCookwareCount: Int = 0
+    @State private var launchTab: LaunchTabOption = .fridge
+    @State private var defaultServings: Int = 1
+    @State private var expiryRemindersEnabled: Bool = true
+    @State private var reminderTime: Date = Date()
+    @State private var leadThreeDays: Bool = true
+    @State private var leadOneDay: Bool = true
+    @State private var leadZeroDay: Bool = true
+    @State private var showGoalSheet = false
+    @State private var fastingSummary: String = "无断食"
+    @State private var kcalSummary: String = "1600 kcal"
+    @State private var didLoad = false
+
+    private var aiConfig: AIConfiguration {
+        container.currentAIConfiguration()
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("核心配置") {
+                    NavigationLink {
+                        CookwareView()
+                    } label: {
+                        HStack {
+                            Label("家庭厨具档案", systemImage: "frying.pan")
+                            Spacer()
+                            Text("已拥有 \(ownedCookwareCount)/\(totalCookwareCount)")
+                                .font(.footnote)
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    NavigationLink {
+                        AISettingsView()
+                    } label: {
+                        HStack {
+                            Label("AI 模型与接口", systemImage: "sparkles")
+                            Spacer()
+                            Text(aiConfig.isConfigured ? aiConfig.textModel : "未配置")
+                                .font(.footnote)
+                                .foregroundStyle(aiConfig.isConfigured ? Color.appAccent : Color.secondary)
+                                .lineLimit(1)
+                        }
+                    }
+
+                    Button {
+                        showGoalSheet = true
+                    } label: {
+                        HStack {
+                            Label("营养目标与断食", systemImage: "target")
+                                .foregroundStyle(.primary)
+                            Spacer()
+                            Text("\(kcalSummary) · \(fastingSummary)")
+                                .font(.footnote)
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
+                }
+
+                Section("通用偏好") {
+                    Picker("默认启动首页", selection: $launchTab) {
+                        ForEach(LaunchTabOption.allCases) { option in
+                            Text(option.title).tag(option)
+                        }
+                    }
+                    .onChange(of: launchTab) { _, _ in
+                        if didLoad { savePreferences() }
+                    }
+
+                    Stepper(value: $defaultServings, in: 1...6) {
+                        HStack {
+                            Text("默认用餐人数")
+                            Spacer()
+                            Text("\(defaultServings) 人食")
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .onChange(of: defaultServings) { _, _ in
+                        if didLoad { savePreferences() }
+                    }
+                }
+
+                Section {
+                    Toggle("开启临期本地通知", isOn: $expiryRemindersEnabled)
+                        .tint(Color.appAccent)
+                        .onChange(of: expiryRemindersEnabled) { _, enabled in
+                            if didLoad {
+                                if enabled {
+                                    Task {
+                                        _ = await NotificationService.shared.requestAuthorization()
+                                        await MainActor.run { savePreferences() }
+                                    }
+                                } else {
+                                    savePreferences()
+                                }
+                            }
+                        }
+
+                    if expiryRemindersEnabled {
+                        DatePicker("每日提醒时间", selection: $reminderTime, displayedComponents: .hourAndMinute)
+                            .onChange(of: reminderTime) { _, _ in
+                                if didLoad { savePreferences() }
+                            }
+
+                        Toggle("提前 3 天提醒", isOn: $leadThreeDays)
+                            .tint(Color.appAccent)
+                            .onChange(of: leadThreeDays) { _, _ in if didLoad { savePreferences() } }
+
+                        Toggle("提前 1 天提醒", isOn: $leadOneDay)
+                            .tint(Color.appAccent)
+                            .onChange(of: leadOneDay) { _, _ in if didLoad { savePreferences() } }
+
+                        Toggle("到期当日提醒", isOn: $leadZeroDay)
+                            .tint(Color.appAccent)
+                            .onChange(of: leadZeroDay) { _, _ in if didLoad { savePreferences() } }
+                    }
+                } header: {
+                    Text("临期提醒")
+                }
+
+                Section {
+                    LabeledContent("同步方式", value: "SwiftData + iCloud")
+                    LabeledContent("同步范围", value: "单 Apple ID 多设备")
+                    LabeledContent("本机 Agent 联动", value: "Siri 与快捷指令")
+                } header: {
+                    Text("数据与快捷指令")
+                } footer: {
+                    Text("已在系统「快捷指令」中注册 4 项原生指令：查询临期食材、按温区查询库存、打开快速入库、今天吃什么随机推荐。")
+                }
+            }
+            .navigationTitle("厨房")
+            .sheet(isPresented: $showGoalSheet, onDismiss: loadState) {
+                NutritionGoalSheet()
+            }
+            .onAppear(perform: loadState)
+            .onChange(of: container.dataRevision) { _, _ in
+                loadState()
+            }
+        }
+    }
+
+    private func loadState() {
+        let tools = (try? container.cookware.fetchAll()) ?? []
+        totalCookwareCount = tools.count
+        ownedCookwareCount = tools.filter(\.isOwned).count
+
+        if let settings = try? container.settings.fetchOrCreateSettings() {
+            didLoad = false
+            launchTab = settings.defaultLaunchTab
+            defaultServings = settings.defaultServings
+            expiryRemindersEnabled = settings.expiryRemindersEnabled
+            var comps = Calendar.current.dateComponents([.year, .month, .day], from: Date())
+            comps.hour = settings.reminderHour
+            comps.minute = settings.reminderMinute
+            reminderTime = Calendar.current.date(from: comps) ?? Date()
+            let leads = Set(settings.expiryLeadDays)
+            leadThreeDays = leads.contains(3)
+            leadOneDay = leads.contains(1)
+            leadZeroDay = leads.contains(0)
+            fastingSummary = settings.fastingMode.title
+            kcalSummary = "\(Int(settings.dailyKcalTarget.rounded())) kcal"
+            didLoad = true
+        }
+    }
+
+    private func savePreferences() {
+        guard let settings = try? container.settings.fetchOrCreateSettings() else { return }
+        settings.defaultLaunchTab = launchTab
+        settings.defaultServings = defaultServings
+        settings.expiryRemindersEnabled = expiryRemindersEnabled
+        let comps = Calendar.current.dateComponents([.hour, .minute], from: reminderTime)
+        settings.reminderHour = comps.hour ?? 9
+        settings.reminderMinute = comps.minute ?? 0
+
+        var leads: [Int] = []
+        if leadThreeDays { leads.append(3) }
+        if leadOneDay { leads.append(1) }
+        if leadZeroDay { leads.append(0) }
+        settings.expiryLeadDays = leads.isEmpty ? [1] : leads
+
+        try? container.settings.saveSettings()
+        container.syncExpiryNotifications()
+    }
+}

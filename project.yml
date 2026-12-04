@@ -1,0 +1,74 @@
+name: FreshGrid
+options:
+  bundleIdPrefix: com.freshgrid
+  deploymentTarget:
+    iOS: "26.0"
+  xcodeVersion: "26.0"
+  createIntermediateGroups: true
+  defaultConfig: Debug
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    SUPPORTS_MACCATALYST: NO
+    DEVELOPMENT_LANGUAGE: zh-Hans
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    GENERATE_INFOPLIST_FILE: NO
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    SWIFT_STRICT_CONCURRENCY: complete
+
+targets:
+  FreshGrid:
+    type: application
+    platform: iOS
+    deploymentTarget: "26.0"
+    sources:
+      - path: FreshGrid
+        excludes:
+          - "Resources/**"
+      - path: FreshGrid/Resources/Assets.xcassets
+      - path: FreshGrid/Resources/PrivacyInfo.xcprivacy
+      - path: FreshGrid/Resources/Seed
+        type: folder
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.freshgrid.app
+        INFOPLIST_FILE: FreshGrid/Resources/Info.plist
+        CODE_SIGN_ENTITLEMENTS: FreshGrid/Resources/FreshGrid.entitlements
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        SWIFT_EMIT_LOC_STRINGS: YES
+        ENABLE_PREVIEWS: YES
+
+  FreshGridTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "26.0"
+    sources:
+      - path: FreshGridTests
+    dependencies:
+      - target: FreshGrid
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.freshgrid.tests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/FreshGrid.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/FreshGrid"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+
+schemes:
+  FreshGrid:
+    build:
+      targets:
+        FreshGrid: all
+        FreshGridTests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - FreshGridTests
+    archive:
+      config: Release
