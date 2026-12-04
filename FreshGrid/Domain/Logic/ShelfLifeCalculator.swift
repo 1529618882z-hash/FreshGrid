@@ -41,24 +41,86 @@ enum ShelfLifeCalculator {
         let normalized = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !normalized.isEmpty else { return nil }
 
-        // Prefer longer keyword match so "鸡胸肉" matches before "肉"
-        var bestRule: ShelfLifeRule?
-        var bestLength = 0
+        // Exact match wins immediately
         for rule in rules {
-            if normalized.contains(rule.displayName.lowercased()),
-               rule.displayName.count > bestLength {
+            if rule.displayName.lowercased() == normalized {
+                return rule
+            }
+            if rule.keywords.contains(where: { $0.lowercased() == normalized }) {
+                return rule
+            }
+        }
+
+        // Prefer longest keyword contained in user input so "鸡胸肉" matches before "鸡肉"/"肉"
+        var bestRule: ShelfLifeRule?
+        var bestScore = 0
+        for rule in rules {
+            let disp = rule.displayName.lowercased()
+            if normalized.contains(disp), disp.count * 10 > bestScore {
                 bestRule = rule
-                bestLength = rule.displayName.count
+                bestScore = disp.count * 10
             }
             for keyword in rule.keywords {
                 let lowered = keyword.lowercased()
-                if !lowered.isEmpty, normalized.contains(lowered), lowered.count > bestLength {
-                    bestRule = rule
-                    bestLength = lowered.count
+                guard !lowered.isEmpty else { continue }
+                if normalized.contains(lowered) {
+                    let score = lowered.count * 10 + 1
+                    if score > bestScore {
+                        bestRule = rule
+                        bestScore = score
+                    }
                 }
             }
         }
         return bestRule
+    }
+
+    static func searchSuggestions(
+        query: String,
+        rules: [ShelfLifeRule],
+        limit: Int = 8
+    ) -> [ShelfLifeRule] {
+        let normalized = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !normalized.isEmpty else { return [] }
+
+        var scored: [(rule: ShelfLifeRule, score: Int)] = []
+        for rule in rules {
+            let disp = rule.displayName.lowercased()
+            var score = 0
+            if disp == normalized {
+                score = 100
+            } else if disp.hasPrefix(normalized) {
+                score = 80
+            } else if disp.contains(normalized) {
+                score = 60
+            } else if normalized.contains(disp) {
+                score = 50 + disp.count
+            }
+
+            for kw in rule.keywords {
+                let lowered = kw.lowercased()
+                if lowered == normalized {
+                    score = max(score, 95)
+                } else if lowered.hasPrefix(normalized) {
+                    score = max(score, 75)
+                } else if lowered.contains(normalized) {
+                    score = max(score, 55)
+                } else if normalized.contains(lowered) {
+                    score = max(score, 45 + lowered.count)
+                }
+            }
+            if score > 0 {
+                scored.append((rule, score))
+            }
+        }
+
+        return scored
+            .sorted { lhs, rhs in
+                if lhs.score != rhs.score { return lhs.score > rhs.score }
+                return lhs.rule.displayName.count < rhs.rule.displayName.count
+            }
+            .prefix(limit)
+            .map(\.rule)
     }
 
     static func suggestedDays(

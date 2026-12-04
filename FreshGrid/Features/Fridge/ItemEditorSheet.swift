@@ -7,6 +7,7 @@ struct ItemEditorSeed: Identifiable {
     var editingItem: InventoryItem? = nil
     var barcodeResult: BarcodeLookupResult? = nil
     var presetBarcode: String? = nil
+    var presetNutrition: OfflineNutritionOCRResult? = nil
     var defaultZone: StorageZone? = nil
 }
 
@@ -19,6 +20,7 @@ struct ItemEditorSheet: View {
 
     @State private var name: String = ""
     @State private var brand: String = ""
+    @State private var foodGroup: FoodCategoryGroup = .vegetable
     @State private var itemKind: InventoryItemKind = .fresh
     @State private var categoryTag: String = "other"
     @State private var selectedZoneId: UUID? = nil
@@ -32,6 +34,7 @@ struct ItemEditorSheet: View {
     @State private var isOpened: Bool = false
     @State private var hasExpiryDate: Bool = true
     @State private var expiryDate: Date = Date()
+    @State private var lastAutoExpiryDate: Date? = nil
     @State private var expirySource: ExpirySource = .ruleTable
     @State private var suggestedDaysNote: String = ""
     @State private var pendingRecalcDays: Int? = nil
@@ -44,6 +47,16 @@ struct ItemEditorSheet: View {
     @State private var proteinText: String = ""
     @State private var carbsText: String = ""
     @State private var fatText: String = ""
+    @State private var hasManualNutritionOverride: Bool = false
+    @State private var isApplyingAutoNutrition: Bool = false
+    @State private var matchedRuleName: String? = nil
+
+    // Offline nutrition table OCR
+    @State private var ocrPhotoItem: PhotosPickerItem? = nil
+    @State private var showOCRCamera = false
+    @State private var isRunningOCR = false
+    @State private var ocrNotice: String? = nil
+
     @State private var totalPriceText: String = ""
     @State private var barcodeText: String = ""
     @State private var barcodeSource: BarcodeSource = .localHistory
@@ -61,10 +74,26 @@ struct ItemEditorSheet: View {
     @State private var isProcessingCutout = false
     @State private var cutoutStatusNote: String? = nil
 
-    @State private var didInitialize = false
+    // Lifecycle & programmatic update guards to prevent false onChange alerts
+    @State private var isPopulating: Bool = true
+    @State private var isApplyingRuleGroup: Bool = false
+    @State private var lastObservedZoneType: StorageZoneType = .chilled
+    @State private var lastObservedOpened: Bool = false
+    @State private var didRunInitialSetup: Bool = false
 
     private var selectedZone: StorageZone? {
         zones.first(where: { $0.id == selectedZoneId }) ?? zones.first
+    }
+
+    private var nameSuggestions: [ShelfLifeRule] {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        let hits = ShelfLifeCalculator.searchSuggestions(query: trimmed, rules: container.shelfLifeRules, limit: 6)
+        // Hide bar if user already selected exact single display name match
+        if hits.count == 1 && hits[0].displayName.caseInsensitiveCompare(trimmed) == .orderedSame {
+            return []
+        }
+        return hits
     }
 
     var body: some View {
@@ -98,17 +127,29 @@ struct ItemEditorSheet: View {
                     }
                 }
             }
+            .onChange(of: ocrPhotoItem) { _, newItem in
+                guard let newItem else { return }
+                Task {
+                    if let data = try? await newItem.loadTransferable(type: Data.self) {
+                        await runOfflineNutritionOCR(data)
+                    }
+                }
+            }
             .sheet(isPresented: $showCameraPicker) {
                 CameraImagePicker { data in
                     Task { await handlePickedPhotoData(data) }
+                }
+            }
+            .sheet(isPresented: $showOCRCamera) {
+                CameraImagePicker { data in
+                    Task { await runOfflineNutritionOCR(data) }
                 }
             }
             .alert("重新计算保质期", isPresented: $showRecalcAlert) {
                 Button("按新条件更新") {
                     if let days = pendingRecalcDays {
                         hasExpiryDate = true
-                        expiryDate = ShelfLifeCalculator.suggestedExpiryDate(days: days)
-                        expirySource = .ruleTable
+                        setAutoExpiryDate(ShelfLifeCalculator.suggestedExpiryDate(days: days), source: .ruleTable)
                         suggestedDaysNote = "已按新条件重算：建议 \(days) 天"
                     }
                     pendingRecalcDays = nil
@@ -142,6 +183,7 @@ struct ItemEditorSheet: View {
                         coverStyle: coverStyle,
                         bowlTemplate: bowlTemplate,
                         itemKind: itemKind,
+                        foodGroup: foodGroup,
                         size: 96
                     )
                     if isProcessingCutout {
@@ -240,27 +282,62 @@ struct ItemEditorSheet: View {
 
     private var basicInfoSection: some View {
         Section("基本信息") {
-            TextField("名称，如 鸡胸肉 / 生抽 / 速冻水饺", text: $name)
+            TextField("名称，如 牛腩 / 三文鱼 / 西兰花 / 生抽", text: $name)
                 .onChange(of: name) { _, newValue in
-                    guard didInitialize, seed.editingItem == nil else { return }
-                    applyRuleSuggestion(forName: newValue, applyMacrosIfEmpty: true)
+                    guard !isPopulating else { return }
+                    applyRuleSuggestion(forName: newValue, syncNutrition: true, syncCategory: true)
                 }
+
+            if !nameSuggestions.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(nameSuggestions) { rule in
+                            Button {
+                                pickSuggestion(rule)
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Text(rule.displayName)
+                                        .font(.caption.weight(.medium))
+                                    if let kcal = rule.defaultKcalPer100g {
+                                        Text("\(Int(kcal.rounded()))")
+                                            .font(.caption2)
+                                            .monospacedDigit()
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                                .foregroundStyle(.primary)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(
+                                    rule.categoryTag == categoryTag ? Color.appAccentSoft : Color.appSurfaceSecondary,
+                                    in: Capsule()
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
 
             TextField("品牌（选填）", text: $brand)
 
-            Picker("品类大类", selection: $itemKind) {
-                ForEach(InventoryItemKind.allCases) { kind in
-                    Text(kind.title).tag(kind)
+            Picker("食材分类", selection: $foodGroup) {
+                ForEach(FoodCategoryGroup.allCases) { group in
+                    Label(group.title, systemImage: group.iconName).tag(group)
                 }
             }
-            .onChange(of: itemKind) { _, newKind in
-                guard didInitialize, seed.editingItem == nil else { return }
-                measureMode = newKind.defaultMeasureMode
-                unit = newKind.defaultUnit
-                if newKind == .condiment, let pantry = zones.first(where: { $0.zoneType == .pantry }) {
-                    selectedZoneId = pantry.id
+            .onChange(of: foodGroup) { _, newGroup in
+                guard !isPopulating, !isApplyingRuleGroup else { return }
+                let oldKind = itemKind
+                itemKind = newGroup.itemKind
+                if seed.editingItem == nil && oldKind != itemKind {
+                    measureMode = itemKind.defaultMeasureMode
+                    unit = itemKind.defaultUnit
                 }
-                applyRuleSuggestion(forName: name, applyMacrosIfEmpty: false)
+                if seed.editingItem == nil {
+                    applyRuleSuggestion(forName: name, syncNutrition: false, syncCategory: false)
+                }
             }
 
             Picker("存放温区", selection: $selectedZoneId) {
@@ -269,7 +346,7 @@ struct ItemEditorSheet: View {
                 }
             }
             .onChange(of: selectedZoneId) { _, _ in
-                guard didInitialize else { return }
+                guard !isPopulating else { return }
                 handleStorageConditionChanged()
             }
         }
@@ -325,7 +402,7 @@ struct ItemEditorSheet: View {
         Section {
             Toggle("已开封", isOn: $isOpened)
                 .onChange(of: isOpened) { _, _ in
-                    guard didInitialize else { return }
+                    guard !isPopulating else { return }
                     handleStorageConditionChanged()
                 }
 
@@ -333,10 +410,13 @@ struct ItemEditorSheet: View {
 
             if hasExpiryDate {
                 DatePicker("过期日期", selection: $expiryDate, displayedComponents: .date)
-                    .onChange(of: expiryDate) { _, _ in
-                        if didInitialize {
-                            expirySource = .manual
+                    .onChange(of: expiryDate) { _, newValue in
+                        guard !isPopulating else { return }
+                        if let auto = lastAutoExpiryDate,
+                           Calendar.current.isDate(newValue, inSameDayAs: auto) {
+                            return
                         }
+                        expirySource = .manual
                     }
 
                 HStack {
@@ -354,7 +434,7 @@ struct ItemEditorSheet: View {
 
                 HStack(spacing: 12) {
                     Button("套用规则建议") {
-                        applyRuleSuggestion(forName: name, applyMacrosIfEmpty: false, forceUpdateDate: true)
+                        applyRuleSuggestion(forName: name, syncNutrition: false, syncCategory: false, forceUpdateDate: true)
                     }
                     .font(.footnote.weight(.medium))
                     .buttonStyle(.bordered)
@@ -385,53 +465,85 @@ struct ItemEditorSheet: View {
     }
 
     private var nutritionSection: some View {
-        Section("热量与营养参考") {
+        Section {
+            HStack(spacing: 8) {
+                PhotosPicker(selection: $ocrPhotoItem, matching: .images) {
+                    Label("离线扫营养表", systemImage: "text.viewfinder")
+                        .font(.caption.weight(.medium))
+                }
+                .buttonStyle(.bordered)
+
+                if CameraImagePicker.isCameraAvailable {
+                    Button {
+                        showOCRCamera = true
+                    } label: {
+                        Label("拍营养表", systemImage: "camera.viewfinder")
+                            .font(.caption.weight(.medium))
+                    }
+                    .buttonStyle(.bordered)
+                }
+
+                Spacer()
+
+                if isRunningOCR {
+                    ProgressView().controlSize(.small)
+                } else if hasManualNutritionOverride,
+                          ShelfLifeCalculator.matchRule(name: name, categoryTag: nil, rules: container.shelfLifeRules) != nil {
+                    Button("恢复参考值") {
+                        hasManualNutritionOverride = false
+                        applyRuleSuggestion(forName: name, syncNutrition: true, syncCategory: false)
+                    }
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Color.appAccent)
+                }
+            }
+
+            if let ocrNotice {
+                Text(ocrNotice)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
             Picker("营养基准", selection: $nutritionBasis) {
                 ForEach(NutritionBasis.allCases) { basis in
                     Text(basis.title).tag(basis)
                 }
             }
 
+            nutritionInputRow(title: "热量", text: $kcalText, unit: "kcal")
+            nutritionInputRow(title: "蛋白质", text: $proteinText, unit: "g")
+            nutritionInputRow(title: "碳水化合物", text: $carbsText, unit: "g")
+            nutritionInputRow(title: "脂肪", text: $fatText, unit: "g")
+        } header: {
             HStack {
-                Text("热量")
+                Text("热量与营养参考")
                 Spacer()
-                TextField("0", text: $kcalText)
-                    .keyboardType(.decimalPad)
-                    .multilineTextAlignment(.trailing)
-                    .monospacedDigit()
-                    .frame(width: 90)
-                Text("kcal").foregroundStyle(.secondary)
+                if let matchedRuleName, !hasManualNutritionOverride {
+                    Text("已匹配 \(matchedRuleName)")
+                        .font(.caption2)
+                        .foregroundStyle(Color.appAccent)
+                }
             }
-            HStack {
-                Text("蛋白质")
-                Spacer()
-                TextField("0", text: $proteinText)
-                    .keyboardType(.decimalPad)
-                    .multilineTextAlignment(.trailing)
-                    .monospacedDigit()
-                    .frame(width: 90)
-                Text("g").foregroundStyle(.secondary)
-            }
-            HStack {
-                Text("碳水化合物")
-                Spacer()
-                TextField("0", text: $carbsText)
-                    .keyboardType(.decimalPad)
-                    .multilineTextAlignment(.trailing)
-                    .monospacedDigit()
-                    .frame(width: 90)
-                Text("g").foregroundStyle(.secondary)
-            }
-            HStack {
-                Text("脂肪")
-                Spacer()
-                TextField("0", text: $fatText)
-                    .keyboardType(.decimalPad)
-                    .multilineTextAlignment(.trailing)
-                    .monospacedDigit()
-                    .frame(width: 90)
-                Text("g").foregroundStyle(.secondary)
-            }
+        } footer: {
+            Text("已内置 \(container.shelfLifeRules.count) 种常见食材参考营养值，修改或删除名称时会自动刷新；离线扫营养表无需 AI Key 且自动将千焦换算为千卡。")
+        }
+    }
+
+    private func nutritionInputRow(title: String, text: Binding<String>, unit: String) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            TextField("0", text: text)
+                .keyboardType(.decimalPad)
+                .multilineTextAlignment(.trailing)
+                .monospacedDigit()
+                .frame(width: 90)
+                .onChange(of: text.wrappedValue) { _, _ in
+                    guard !isPopulating, !isApplyingAutoNutrition else { return }
+                    let allBlank = kcalText.isEmpty && proteinText.isEmpty && carbsText.isEmpty && fatText.isEmpty
+                    hasManualNutritionOverride = !allBlank
+                }
+            Text(unit).foregroundStyle(.secondary)
         }
     }
 
@@ -456,11 +568,14 @@ struct ItemEditorSheet: View {
     }
 
     private func populateInitialValues() {
-        guard !didInitialize else { return }
+        guard !didRunInitialSetup else { return }
+        didRunInitialSetup = true
+        isPopulating = true
 
         if let item = seed.editingItem {
             name = item.name
             brand = item.brand ?? ""
+            foodGroup = item.foodGroup
             itemKind = item.itemKind
             categoryTag = item.categoryTag
             selectedZoneId = item.zone?.id ?? zones.first?.id
@@ -472,12 +587,16 @@ struct ItemEditorSheet: View {
             isOpened = item.isOpened
             hasExpiryDate = item.expiryAt != nil
             expiryDate = item.expiryAt ?? Date()
+            lastAutoExpiryDate = item.expirySource == .ruleTable ? item.expiryAt : nil
             expirySource = item.expirySource
             nutritionBasis = item.nutritionBasis
-            kcalText = item.kcal > 0 ? formatNumber(item.kcal) : ""
-            proteinText = item.proteinG > 0 ? formatNumber(item.proteinG) : ""
-            carbsText = item.carbsG > 0 ? formatNumber(item.carbsG) : ""
-            fatText = item.fatG > 0 ? formatNumber(item.fatG) : ""
+            setAutoNutritionTexts(
+                kcal: item.kcal > 0 ? item.kcal : nil,
+                protein: item.proteinG > 0 ? item.proteinG : nil,
+                carbs: item.carbsG > 0 ? item.carbsG : nil,
+                fat: item.fatG > 0 ? item.fatG : nil
+            )
+            hasManualNutritionOverride = (item.kcal > 0 || item.proteinG > 0 || item.carbsG > 0 || item.fatG > 0)
             if let price = item.totalPrice ?? item.unitPrice {
                 totalPriceText = formatNumber(price)
             }
@@ -489,94 +608,233 @@ struct ItemEditorSheet: View {
         } else if let result = seed.barcodeResult {
             name = result.name
             brand = result.brand ?? ""
+            let matched = ShelfLifeCalculator.matchRule(name: result.name, categoryTag: result.categoryTag, rules: container.shelfLifeRules)
+            foodGroup = matched?.resolvedFoodGroup ?? FoodCategoryGroup.defaultGroup(for: result.itemKind)
             itemKind = result.itemKind
-            categoryTag = result.categoryTag
+            categoryTag = matched?.categoryTag ?? result.categoryTag
             selectedZoneId = seed.defaultZone?.id ?? zones.first?.id
             measureMode = result.itemKind.defaultMeasureMode
             quantityText = formatNumber(result.defaultQuantity)
             unit = result.defaultUnit
             nutritionBasis = result.nutritionBasis
-            if result.nutrition.kcal > 0 { kcalText = formatNumber(result.nutrition.kcal) }
-            if result.nutrition.proteinG > 0 { proteinText = formatNumber(result.nutrition.proteinG) }
-            if result.nutrition.carbsG > 0 { carbsText = formatNumber(result.nutrition.carbsG) }
-            if result.nutrition.fatG > 0 { fatText = formatNumber(result.nutrition.fatG) }
+            if result.nutrition.kcal > 0 || result.nutrition.proteinG > 0 {
+                setAutoNutritionTexts(
+                    kcal: result.nutrition.kcal > 0 ? result.nutrition.kcal : nil,
+                    protein: result.nutrition.proteinG > 0 ? result.nutrition.proteinG : nil,
+                    carbs: result.nutrition.carbsG > 0 ? result.nutrition.carbsG : nil,
+                    fat: result.nutrition.fatG > 0 ? result.nutrition.fatG : nil
+                )
+                hasManualNutritionOverride = true
+            } else if let matched {
+                applyRuleNutrition(matched)
+                hasManualNutritionOverride = false
+            }
             if let price = result.lastKnownPrice { totalPriceText = formatNumber(price) }
             barcodeText = result.barcode
             barcodeSource = result.source
 
             if let days = result.defaultShelfLifeDays, days > 0 {
-                expiryDate = ShelfLifeCalculator.suggestedExpiryDate(days: days)
-                expirySource = .packageLabel
-                suggestedDaysNote = "来自条码历史 \(result.source.title)：默认 \(days) 天"
+                setAutoExpiryDate(ShelfLifeCalculator.suggestedExpiryDate(days: days), source: .packageLabel)
+                suggestedDaysNote = "来自 \(result.source.title)：默认 \(days) 天"
             } else {
-                applyRuleSuggestion(forName: result.name, applyMacrosIfEmpty: false, forceUpdateDate: true)
+                applyRuleSuggestion(forName: result.name, syncNutrition: false, syncCategory: false, forceUpdateDate: true)
             }
         } else {
             selectedZoneId = seed.defaultZone?.id ?? zones.first?.id
             barcodeText = seed.presetBarcode ?? ""
             let zoneType = selectedZone?.zoneType ?? .chilled
+            if zoneType == .pantry {
+                foodGroup = .condiment
+                itemKind = .condiment
+                measureMode = .fuzzyLevel
+            } else if zoneType == .frozen {
+                foodGroup = .frozenFood
+                itemKind = .instantMeal
+            } else if zoneType == .softFreeze {
+                foodGroup = .meat
+                itemKind = .fresh
+            }
+            if let ocr = seed.presetNutrition, ocr.matchedFieldCount > 0 {
+                nutritionBasis = ocr.basis
+                setAutoNutritionTexts(
+                    kcal: ocr.nutrition.kcal > 0 ? ocr.nutrition.kcal : nil,
+                    protein: ocr.nutrition.proteinG > 0 ? ocr.nutrition.proteinG : nil,
+                    carbs: ocr.nutrition.carbsG > 0 ? ocr.nutrition.carbsG : nil,
+                    fat: ocr.nutrition.fatG > 0 ? ocr.nutrition.fatG : nil
+                )
+                hasManualNutritionOverride = true
+                ocrNotice = "已从营养成分表离线识别 \(ocr.matchedFieldCount) 项数据"
+            }
             let defaultDays = ShelfLifeCalculator.fallbackDays(itemKind: itemKind, zoneType: zoneType, isOpened: false)
-            expiryDate = ShelfLifeCalculator.suggestedExpiryDate(days: defaultDays)
-            suggestedDaysNote = "输入名称后自动匹配 55 类本地保质期规则"
+            setAutoExpiryDate(ShelfLifeCalculator.suggestedExpiryDate(days: defaultDays), source: .ruleTable)
+            suggestedDaysNote = "输入名称后自动匹配 \(container.shelfLifeRules.count) 种常见食材保质期与热量"
         }
 
-        didInitialize = true
+        lastObservedZoneType = selectedZone?.zoneType ?? .chilled
+        lastObservedOpened = isOpened
+
+        // Release guard on next MainActor turn so SwiftUI's initial onChange ticks never trigger false alerts
+        Task { @MainActor in
+            isPopulating = false
+        }
+    }
+
+    private func pickSuggestion(_ rule: ShelfLifeRule) {
+        hasManualNutritionOverride = false
+        name = rule.displayName
+        applyMatchedRule(rule, syncNutrition: true, syncCategory: true, forceUpdateDate: expirySource == .ruleTable)
     }
 
     private func handleStorageConditionChanged() {
-        let zoneType = selectedZone?.zoneType ?? .chilled
+        let newZoneType = selectedZone?.zoneType ?? .chilled
+        let changed = (newZoneType != lastObservedZoneType) || (isOpened != lastObservedOpened)
+        guard changed else { return }
+        lastObservedZoneType = newZoneType
+        lastObservedOpened = isOpened
+
         let suggestion = ShelfLifeCalculator.suggestedDays(
             name: name,
             categoryTag: categoryTag,
             itemKind: itemKind,
-            zoneType: zoneType,
+            zoneType: newZoneType,
             isOpened: isOpened,
             rules: container.shelfLifeRules
         )
-        if seed.editingItem != nil || expirySource == .manual || expirySource == .packageLabel {
+
+        // Only prompt with a modal confirmation when editing an existing saved item
+        if seed.editingItem != nil {
             pendingRecalcDays = suggestion.days
             showRecalcAlert = true
-        } else {
-            expiryDate = ShelfLifeCalculator.suggestedExpiryDate(days: suggestion.days)
-            expirySource = .ruleTable
-            suggestedDaysNote = "已按\(zoneType.title)与\(isOpened ? "已开封" : "未开封")更新：建议 \(suggestion.days) 天"
+        } else if expirySource == .ruleTable {
+            setAutoExpiryDate(ShelfLifeCalculator.suggestedExpiryDate(days: suggestion.days), source: .ruleTable)
+            suggestedDaysNote = "已按\(newZoneType.title)与\(isOpened ? "已开封" : "未开封")更新：建议 \(suggestion.days) 天"
         }
     }
 
     private func applyRuleSuggestion(
         forName text: String,
-        applyMacrosIfEmpty: Bool,
+        syncNutrition: Bool,
+        syncCategory: Bool,
         forceUpdateDate: Bool = false
     ) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
         let zoneType = selectedZone?.zoneType ?? .chilled
-        let result = ShelfLifeCalculator.suggestedDays(
-            name: trimmed,
-            categoryTag: nil,
-            itemKind: itemKind,
-            zoneType: zoneType,
-            isOpened: isOpened,
-            rules: container.shelfLifeRules
-        )
-        if let rule = result.matchedRule {
-            categoryTag = rule.categoryTag
-            if applyMacrosIfEmpty && kcalText.isEmpty, let kcal = rule.defaultKcalPer100g {
-                kcalText = formatNumber(kcal)
-                if let p = rule.defaultProteinPer100g { proteinText = formatNumber(p) }
-                if let c = rule.defaultCarbsPer100g { carbsText = formatNumber(c) }
-                if let f = rule.defaultFatPer100g { fatText = formatNumber(f) }
-                nutritionBasis = .per100g
+
+        if trimmed.isEmpty {
+            categoryTag = "other"
+            matchedRuleName = nil
+            if syncNutrition && !hasManualNutritionOverride {
+                setAutoNutritionTexts(kcal: nil, protein: nil, carbs: nil, fat: nil)
             }
+            let fallback = ShelfLifeCalculator.fallbackDays(itemKind: itemKind, zoneType: zoneType, isOpened: isOpened)
+            if expirySource == .ruleTable {
+                setAutoExpiryDate(ShelfLifeCalculator.suggestedExpiryDate(days: fallback), source: .ruleTable)
+            }
+            suggestedDaysNote = "输入名称后自动匹配 \(container.shelfLifeRules.count) 种常见食材保质期与热量"
+            return
+        }
+
+        if let rule = ShelfLifeCalculator.matchRule(name: trimmed, categoryTag: nil, rules: container.shelfLifeRules) {
+            applyMatchedRule(rule, syncNutrition: syncNutrition, syncCategory: syncCategory, forceUpdateDate: forceUpdateDate)
+        } else {
+            categoryTag = "other"
+            matchedRuleName = nil
+            // Clear stale auto-filled nutrition when user replaces text with an unrecognized food
+            if syncNutrition && !hasManualNutritionOverride {
+                setAutoNutritionTexts(kcal: nil, protein: nil, carbs: nil, fat: nil)
+            }
+            let fallback = ShelfLifeCalculator.fallbackDays(itemKind: itemKind, zoneType: zoneType, isOpened: isOpened)
             if forceUpdateDate || expirySource == .ruleTable {
-                expiryDate = ShelfLifeCalculator.suggestedExpiryDate(days: result.days)
-                expirySource = .ruleTable
+                setAutoExpiryDate(ShelfLifeCalculator.suggestedExpiryDate(days: fallback), source: .ruleTable)
             }
-            suggestedDaysNote = "命中规则「\(rule.displayName)」：\(zoneType.title)\(isOpened ? "已开封" : "未开封")建议 \(result.days) 天"
-        } else if forceUpdateDate {
-            expiryDate = ShelfLifeCalculator.suggestedExpiryDate(days: result.days)
-            expirySource = .ruleTable
-            suggestedDaysNote = "未命中细分规则，按\(itemKind.title)默认值建议 \(result.days) 天"
+            suggestedDaysNote = "未命中本地细目，按\(foodGroup.title)默认值建议 \(fallback) 天"
+        }
+    }
+
+    private func applyMatchedRule(
+        _ rule: ShelfLifeRule,
+        syncNutrition: Bool,
+        syncCategory: Bool,
+        forceUpdateDate: Bool
+    ) {
+        let zoneType = selectedZone?.zoneType ?? .chilled
+        categoryTag = rule.categoryTag
+        matchedRuleName = rule.displayName
+
+        if syncCategory && seed.editingItem == nil {
+            let newGroup = rule.resolvedFoodGroup
+            let oldKind = itemKind
+            isApplyingRuleGroup = true
+            foodGroup = newGroup
+            itemKind = rule.resolvedItemKind
+            if oldKind != itemKind {
+                measureMode = itemKind.defaultMeasureMode
+            }
+            if let unitHint = rule.defaultUnitHint {
+                unit = MeasurementUnit.parseFlexible(unitHint)
+            }
+            Task { @MainActor in
+                isApplyingRuleGroup = false
+            }
+        }
+
+        if syncNutrition && !hasManualNutritionOverride {
+            applyRuleNutrition(rule)
+        }
+
+        let days = rule.days(for: zoneType, isOpened: isOpened)
+            ?? ShelfLifeCalculator.fallbackDays(itemKind: itemKind, zoneType: zoneType, isOpened: isOpened)
+        if forceUpdateDate || expirySource == .ruleTable {
+            setAutoExpiryDate(ShelfLifeCalculator.suggestedExpiryDate(days: days), source: .ruleTable)
+        }
+        suggestedDaysNote = "命中「\(rule.displayName)」：\(zoneType.title)\(isOpened ? "已开封" : "未开封")建议 \(days) 天"
+    }
+
+    private func applyRuleNutrition(_ rule: ShelfLifeRule) {
+        nutritionBasis = rule.resolvedNutritionBasis
+        setAutoNutritionTexts(
+            kcal: rule.defaultKcalPer100g,
+            protein: rule.defaultProteinPer100g,
+            carbs: rule.defaultCarbsPer100g,
+            fat: rule.defaultFatPer100g
+        )
+    }
+
+    private func setAutoNutritionTexts(kcal: Double?, protein: Double?, carbs: Double?, fat: Double?) {
+        isApplyingAutoNutrition = true
+        kcalText = kcal.map { formatNumber($0) } ?? ""
+        proteinText = protein.map { formatNumber($0) } ?? ""
+        carbsText = carbs.map { formatNumber($0) } ?? ""
+        fatText = fat.map { formatNumber($0) } ?? ""
+        Task { @MainActor in
+            isApplyingAutoNutrition = false
+        }
+    }
+
+    private func setAutoExpiryDate(_ date: Date, source: ExpirySource) {
+        lastAutoExpiryDate = date
+        expiryDate = date
+        expirySource = source
+    }
+
+    private func runOfflineNutritionOCR(_ imageData: Data) async {
+        isRunningOCR = true
+        ocrNotice = "正在端侧识别营养成分表..."
+        defer { isRunningOCR = false }
+
+        let result = await OfflineNutritionOCRService.extractNutrition(from: imageData)
+        if result.matchedFieldCount > 0 {
+            nutritionBasis = result.basis
+            setAutoNutritionTexts(
+                kcal: result.nutrition.kcal > 0 ? result.nutrition.kcal : nil,
+                protein: result.nutrition.proteinG > 0 ? result.nutrition.proteinG : nil,
+                carbs: result.nutrition.carbsG > 0 ? result.nutrition.carbsG : nil,
+                fat: result.nutrition.fatG > 0 ? result.nutrition.fatG : nil
+            )
+            hasManualNutritionOverride = true
+            ocrNotice = "离线识别成功，已提取 \(result.matchedFieldCount) 项营养数值，请核对。"
+        } else {
+            ocrNotice = "未能清晰识别营养成分表数字，请拉近对焦后重试或手动填写。"
         }
     }
 
@@ -593,8 +851,7 @@ struct ItemEditorSheet: View {
                 isOpened: isOpened
             )
             hasExpiryDate = true
-            expiryDate = ShelfLifeCalculator.suggestedExpiryDate(days: days)
-            expirySource = .aiEstimate
+            setAutoExpiryDate(ShelfLifeCalculator.suggestedExpiryDate(days: days), source: .aiEstimate)
             suggestedDaysNote = "AI 估算建议保存 \(days) 天"
         } catch {
             aiErrorMessage = error.localizedDescription
@@ -640,7 +897,6 @@ struct ItemEditorSheet: View {
         let cleanedBarcode = barcodeText.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanedBrand = brand.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        // Persist cover image changes safely and clean old file
         var finalCoverName = existingCoverFileName
         if coverStyle == .symbol {
             if let old = seed.editingItem?.coverFileName {
@@ -665,7 +921,7 @@ struct ItemEditorSheet: View {
         if let existing = seed.editingItem {
             existing.name = trimmedName
             existing.brand = cleanedBrand.isEmpty ? nil : cleanedBrand
-            existing.itemKind = itemKind
+            existing.foodGroup = foodGroup
             existing.categoryTag = categoryTag
             existing.zone = selectedZone
             existing.measureMode = measureMode
@@ -699,7 +955,8 @@ struct ItemEditorSheet: View {
             let newItem = InventoryItem(
                 name: trimmedName,
                 brand: cleanedBrand.isEmpty ? nil : cleanedBrand,
-                itemKind: itemKind,
+                itemKind: foodGroup.itemKind,
+                foodGroup: foodGroup,
                 categoryTag: categoryTag,
                 zone: selectedZone,
                 measureMode: measureMode,
@@ -723,7 +980,15 @@ struct ItemEditorSheet: View {
             )
             try? container.inventory.addItem(newItem)
             if !cleanedBarcode.isEmpty {
-                try? container.barcode.upsertLocal(from: newItem, source: seed.barcodeResult == nil ? .manual : barcodeSource)
+                let src: BarcodeSource
+                if seed.barcodeResult != nil {
+                    src = barcodeSource
+                } else if seed.presetNutrition != nil {
+                    src = .offlineNutritionOCR
+                } else {
+                    src = .manual
+                }
+                try? container.barcode.upsertLocal(from: newItem, source: src)
             }
         }
 

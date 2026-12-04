@@ -169,6 +169,16 @@ struct FridgeView: View {
                             )
                         }
                     },
+                    onOfflineOCRFallback: { code, ocr in
+                        showBarcodeScanner = false
+                        Task { @MainActor in
+                            editorDraft = ItemEditorSeed(
+                                presetBarcode: code,
+                                presetNutrition: ocr,
+                                defaultZone: zones.first
+                            )
+                        }
+                    },
                     onVisionFallback: { code in
                         showBarcodeScanner = false
                         Task { @MainActor in
@@ -439,30 +449,67 @@ private struct FridgeZoneCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 6) {
-                Image(systemName: zone.iconName)
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(Color.forZoneType(zone.zoneType))
-                Text(zone.name)
-                    .font(.headline.weight(.semibold))
-                    .lineLimit(1)
-                Spacer(minLength: 4)
-                Text(zone.temperatureLabel)
+            if isCompactHalfWidth {
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 5) {
+                        Image(systemName: zone.iconName)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Color.forZoneType(zone.zoneType))
+                        Text(zone.name)
+                            .font(.subheadline.weight(.semibold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                            .layoutPriority(1)
+                        Spacer(minLength: 4)
+                        Button(action: onAddTapped) {
+                            Image(systemName: "plus.circle.fill")
+                                .font(.subheadline)
+                                .foregroundStyle(Color.appAccent)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("向\(zone.name)添加食材")
+                    }
+                    HStack(spacing: 4) {
+                        Text(zone.temperatureLabel)
+                            .monospacedDigit()
+                            .lineLimit(1)
+                        Text("·")
+                        Text("\(items.count) 项")
+                            .monospacedDigit()
+                            .lineLimit(1)
+                    }
                     .font(.caption2.weight(.medium))
-                    .monospacedDigit()
                     .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                Text("· \(items.count)")
-                    .font(.caption2.weight(.semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                Button(action: onAddTapped) {
-                    Image(systemName: "plus.circle.fill")
-                        .font(.subheadline)
-                        .foregroundStyle(Color.appAccent)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("向\(zone.name)添加食材")
+            } else {
+                HStack(spacing: 6) {
+                    Image(systemName: zone.iconName)
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(Color.forZoneType(zone.zoneType))
+                    Text(zone.name)
+                        .font(.headline.weight(.semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                        .layoutPriority(1)
+                    Spacer(minLength: 6)
+                    Text(zone.temperatureLabel)
+                        .font(.caption2.weight(.medium))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    Text("· \(items.count)")
+                        .font(.caption2.weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .fixedSize()
+                    Button(action: onAddTapped) {
+                        Image(systemName: "plus.circle.fill")
+                            .font(.subheadline)
+                            .foregroundStyle(Color.appAccent)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("向\(zone.name)添加食材")
+                }
             }
 
             if items.isEmpty {
@@ -514,6 +561,7 @@ private struct IngredientGridTile: View {
                         coverStyle: item.coverStyle,
                         bowlTemplate: item.bowlTemplate,
                         itemKind: item.itemKind,
+                        foodGroup: item.foodGroup,
                         size: compact ? 44 : 54
                     )
 
@@ -571,6 +619,7 @@ private struct ExpiryListRow: View {
                     coverStyle: item.coverStyle,
                     bowlTemplate: item.bowlTemplate,
                     itemKind: item.itemKind,
+                    foodGroup: item.foodGroup,
                     size: 46
                 )
 

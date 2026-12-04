@@ -17,6 +17,8 @@ final class AppContainer {
 
     let aiConfigStore: AIConfigurationStore
     let aiService: any AIServiceProtocol
+    let barcodeConfigStore: BarcodeSourceConfigStore
+    let barcodeLookup: OpenFoodFactsService
     let openFoodFacts: any OpenFoodFactsServiceProtocol
     let cutoutService: any CutoutServiceProtocol
     let mediaStore: MediaFileStore
@@ -28,12 +30,14 @@ final class AppContainer {
     var pendingRandomRecommendTrigger: Bool = false
     var dataRevision: Int = 0
     var aiConfigRevision: Int = 0
+    var barcodeConfigRevision: Int = 0
 
     init(
         modelContainer: ModelContainer,
         aiConfigStore: AIConfigurationStore = AIConfigurationStore(),
         aiService: (any AIServiceProtocol)? = nil,
-        openFoodFacts: any OpenFoodFactsServiceProtocol = OpenFoodFactsService(),
+        barcodeConfigStore: BarcodeSourceConfigStore = BarcodeSourceConfigStore(),
+        openFoodFacts: (any OpenFoodFactsServiceProtocol)? = nil,
         cutoutService: any CutoutServiceProtocol = VisionCutoutService(),
         mediaStore: MediaFileStore = .shared,
         bundle: Bundle = .main
@@ -49,7 +53,10 @@ final class AppContainer {
 
         self.aiConfigStore = aiConfigStore
         self.aiService = aiService ?? OpenAICompatibleAIService(configStore: aiConfigStore)
-        self.openFoodFacts = openFoodFacts
+        self.barcodeConfigStore = barcodeConfigStore
+        let multiSource = OpenFoodFactsService(configStore: barcodeConfigStore)
+        self.barcodeLookup = multiSource
+        self.openFoodFacts = openFoodFacts ?? multiSource
         self.cutoutService = cutoutService
         self.mediaStore = mediaStore
         self.shelfLifeRules = SeedResourceLoader.loadShelfLifeRules(bundle: bundle)
@@ -76,6 +83,16 @@ final class AppContainer {
     func clearAPIKey() throws {
         try aiConfigStore.clearAPIKey()
         aiConfigRevision &+= 1
+    }
+
+    func currentBarcodeConfig() -> BarcodeSourceConfig {
+        _ = barcodeConfigRevision
+        return barcodeConfigStore.load()
+    }
+
+    func saveBarcodeConfig(_ config: BarcodeSourceConfig) throws {
+        try barcodeConfigStore.save(config)
+        barcodeConfigRevision &+= 1
     }
 
     func syncExpiryNotifications() {

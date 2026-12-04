@@ -12,7 +12,7 @@ enum AppTab: String, CaseIterable, Hashable, Sendable, Identifiable {
     var title: String {
         switch self {
         case .fridge: return "冰箱"
-        case .recommend: return "推荐"
+        case .recommend: return "菜谱"
         case .plan: return "计划"
         case .kitchen: return "厨房"
         case .search: return "搜索"
@@ -29,7 +29,7 @@ enum LaunchTabOption: String, CaseIterable, Codable, Hashable, Sendable, Identif
     var title: String {
         switch self {
         case .fridge: return "冰箱"
-        case .recommend: return "推荐"
+        case .recommend: return "菜谱"
         }
     }
 
@@ -342,16 +342,125 @@ enum InventoryStatus: String, CaseIterable, Codable, Hashable, Sendable {
 
 enum BarcodeSource: String, CaseIterable, Codable, Hashable, Sendable {
     case localHistory
+    case mxnzp
+    case customAPI
     case openFoodFacts
+    case upcItemDB
+    case offlineNutritionOCR
     case aiNutritionOCR
     case manual
 
     var title: String {
         switch self {
         case .localHistory: return "本地历史"
+        case .mxnzp: return "MXNZP 国内码库"
+        case .customAPI: return "自定义条码源"
         case .openFoodFacts: return "Open Food Facts"
+        case .upcItemDB: return "UPCitemdb"
+        case .offlineNutritionOCR: return "离线营养表识别"
         case .aiNutritionOCR: return "AI 营养表识别"
         case .manual: return "手动建档"
+        }
+    }
+}
+
+enum FoodCategoryGroup: String, CaseIterable, Codable, Hashable, Sendable, Identifiable {
+    case meat
+    case poultry
+    case seafood
+    case vegetable
+    case mushroom
+    case fruit
+    case eggDairy
+    case tofu
+    case grain
+    case condiment
+    case oil
+    case pickle
+    case instantMeal
+    case frozenFood
+    case dryNut
+    case beverage
+    case leftover
+    case other
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .meat: return "肉类"
+        case .poultry: return "禽肉"
+        case .seafood: return "鱼虾海鲜"
+        case .vegetable: return "蔬菜类"
+        case .mushroom: return "菌菇类"
+        case .fruit: return "水果类"
+        case .eggDairy: return "蛋奶类"
+        case .tofu: return "豆制品"
+        case .grain: return "米面杂粮"
+        case .condiment: return "酱料调味"
+        case .oil: return "食用油"
+        case .pickle: return "泡菜咸菜"
+        case .instantMeal: return "速食简餐"
+        case .frozenFood: return "速冻半成品"
+        case .dryNut: return "干货坚果"
+        case .beverage: return "饮品茶咖"
+        case .leftover: return "熟食剩菜"
+        case .other: return "其他"
+        }
+    }
+
+    var iconName: String {
+        switch self {
+        case .meat: return "fork.knife"
+        case .poultry: return "bird"
+        case .seafood: return "fish"
+        case .vegetable: return "leaf"
+        case .mushroom: return "leaf.circle"
+        case .fruit: return "basket"
+        case .eggDairy: return "cup.and.saucer"
+        case .tofu: return "square.grid.2x2"
+        case .grain: return "tray.full"
+        case .condiment: return "waterbottle"
+        case .oil: return "drop.fill"
+        case .pickle: return "flame"
+        case .instantMeal: return "takeoutbag.and.cup.and.straw"
+        case .frozenFood: return "snowflake"
+        case .dryNut: return "shippingbox"
+        case .beverage: return "mug"
+        case .leftover: return "clock"
+        case .other: return "carrot"
+        }
+    }
+
+    var itemKind: InventoryItemKind {
+        switch self {
+        case .condiment, .oil, .pickle:
+            return .condiment
+        case .instantMeal, .frozenFood, .beverage:
+            return .instantMeal
+        default:
+            return .fresh
+        }
+    }
+
+    var suggestedZoneType: StorageZoneType {
+        switch self {
+        case .meat, .poultry, .seafood:
+            return .softFreeze
+        case .frozenFood:
+            return .frozen
+        case .grain, .condiment, .oil, .instantMeal, .dryNut:
+            return .pantry
+        default:
+            return .chilled
+        }
+    }
+
+    static func defaultGroup(for kind: InventoryItemKind) -> FoodCategoryGroup {
+        switch kind {
+        case .fresh: return .vegetable
+        case .condiment: return .condiment
+        case .instantMeal: return .instantMeal
         }
     }
 }

@@ -440,6 +440,37 @@ final class SwiftDataRecipeRepository: RecipeRepositoryProtocol {
         return recipe
     }
 
+    func upsertRecipe(_ snapshot: RecipeSnapshot) throws -> Recipe {
+        if let existing = try fetchRecipe(id: snapshot.id) {
+            existing.title = snapshot.title
+            existing.summary = snapshot.summary
+            existing.source = snapshot.source
+            existing.baseServings = max(1, snapshot.baseServings)
+            existing.prepMinutes = max(1, snapshot.prepMinutes)
+            existing.flavorTags = snapshot.flavorTags
+            existing.goalTags = snapshot.goalTags
+            existing.includesInstantFood = snapshot.includesInstantFood
+            existing.requiredCookwareCodes = snapshot.requiredCookwareCodes
+            existing.ingredients = snapshot.ingredients
+            existing.steps = snapshot.steps
+            existing.perServingKcal = max(0, snapshot.perServingNutrition.kcal)
+            existing.perServingProteinG = max(0, snapshot.perServingNutrition.proteinG)
+            existing.perServingCarbsG = max(0, snapshot.perServingNutrition.carbsG)
+            existing.perServingFatG = max(0, snapshot.perServingNutrition.fatG)
+            existing.isFavorite = snapshot.isFavorite
+            existing.updatedAt = Date()
+            try context.save()
+            return existing
+        }
+        return try saveGeneratedRecipe(snapshot, favorite: snapshot.isFavorite)
+    }
+
+    func deleteRecipe(id: UUID) throws {
+        guard let existing = try fetchRecipe(id: id) else { return }
+        context.delete(existing)
+        try context.save()
+    }
+
     func toggleFavorite(id: UUID) throws {
         guard let recipe = try fetchRecipe(id: id) else { return }
         recipe.isFavorite.toggle()

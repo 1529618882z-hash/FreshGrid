@@ -9,8 +9,13 @@ struct IngredientCoverView: View {
     var coverStyle: CoverStyle
     var bowlTemplate: BowlTemplate
     var itemKind: InventoryItemKind
+    var foodGroup: FoodCategoryGroup? = nil
     var size: CGFloat = 56
     var overlayBadgeText: String? = nil
+
+    private var placeholderSymbol: String {
+        foodGroup?.iconName ?? itemKind.defaultIconName
+    }
 
     private var resolvedImage: UIImage? {
         if let image { return image }
@@ -77,7 +82,7 @@ struct IngredientCoverView: View {
                         .padding(size * 0.17)
                         .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.35 : 0.14), radius: size * 0.04, y: size * 0.02)
                 } else {
-                    Image(systemName: itemKind.defaultIconName)
+                    Image(systemName: placeholderSymbol)
                         .font(.system(size: size * 0.32, weight: .medium))
                         .foregroundStyle(Color.appAccent)
                 }
@@ -89,7 +94,7 @@ struct IngredientCoverView: View {
         ZStack {
             Circle()
                 .fill(Color.appAccentSoft)
-            Image(systemName: itemKind.defaultIconName)
+            Image(systemName: placeholderSymbol)
                 .font(.system(size: size * 0.38, weight: .medium))
                 .foregroundStyle(Color.appAccent)
         }

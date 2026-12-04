@@ -123,6 +123,7 @@ struct ShelfLifeRule: Codable, Hashable, Sendable, Identifiable {
     var displayName: String
     var keywords: [String]
     var defaultKind: String
+    var foodGroup: String? = nil
     var chilledUnopened: Int?
     var chilledOpened: Int?
     var softFreezeUnopened: Int?
@@ -135,6 +136,27 @@ struct ShelfLifeRule: Codable, Hashable, Sendable, Identifiable {
     var defaultProteinPer100g: Double?
     var defaultCarbsPer100g: Double?
     var defaultFatPer100g: Double?
+    var defaultUnitHint: String? = nil
+    var gramsPerPiece: Double? = nil
+
+    var resolvedFoodGroup: FoodCategoryGroup {
+        if let foodGroup, let parsed = FoodCategoryGroup(rawValue: foodGroup) {
+            return parsed
+        }
+        let kind = InventoryItemKind(rawValue: defaultKind) ?? .fresh
+        return FoodCategoryGroup.defaultGroup(for: kind)
+    }
+
+    var resolvedItemKind: InventoryItemKind {
+        InventoryItemKind(rawValue: defaultKind) ?? resolvedFoodGroup.itemKind
+    }
+
+    var resolvedNutritionBasis: NutritionBasis {
+        if let hint = defaultUnitHint, hint == "ml" || hint == "l" {
+            return .per100ml
+        }
+        return .per100g
+    }
 
     func days(for zoneType: StorageZoneType, isOpened: Bool) -> Int? {
         switch (zoneType, isOpened) {
@@ -372,6 +394,19 @@ struct BarcodeLookupResult: Hashable, Sendable {
     var nutrition: NutritionSnapshot
     var lastKnownPrice: Double?
     var source: BarcodeSource
+}
+
+struct BarcodeSourceTrace: Hashable, Sendable, Identifiable {
+    var id: String { sourceName }
+    var sourceName: String
+    var detail: String
+    var hit: Bool
+}
+
+struct BarcodeLookupOutcome: Hashable, Sendable {
+    var barcode: String
+    var result: BarcodeLookupResult?
+    var traces: [BarcodeSourceTrace]
 }
 
 enum JSONStringCodec {

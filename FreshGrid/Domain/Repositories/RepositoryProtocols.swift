@@ -39,6 +39,8 @@ protocol RecipeRepositoryProtocol {
     func fetchAll() throws -> [Recipe]
     func fetchRecipe(id: UUID) throws -> Recipe?
     func saveGeneratedRecipe(_ snapshot: RecipeSnapshot, favorite: Bool) throws -> Recipe
+    func upsertRecipe(_ snapshot: RecipeSnapshot) throws -> Recipe
+    func deleteRecipe(id: UUID) throws
     func toggleFavorite(id: UUID) throws
     func incrementCookedCount(id: UUID) throws
     func searchRecipes(query: String) throws -> [Recipe]
@@ -76,6 +78,7 @@ protocol AIServiceProtocol: Sendable {
         filter: RecommendationFilter,
         remainingDailyBudget: NutritionSnapshot?
     ) async throws -> [RecipeSnapshot]
+    func parseRecipeText(_ rawText: String) async throws -> RecipeSnapshot
 }
 
 protocol CutoutServiceProtocol: Sendable {

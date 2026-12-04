@@ -40,6 +40,7 @@ struct GlobalSearchView: View {
                                         coverStyle: item.coverStyle,
                                         bowlTemplate: item.bowlTemplate,
                                         itemKind: item.itemKind,
+                                        foodGroup: item.foodGroup,
                                         size: 40
                                     )
                                     VStack(alignment: .leading, spacing: 2) {

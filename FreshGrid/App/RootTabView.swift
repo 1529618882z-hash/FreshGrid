@@ -9,7 +9,7 @@ struct RootTabView: View {
             Tab("冰箱", systemImage: "refrigerator", value: AppTab.fridge) {
                 FridgeView()
             }
-            Tab("推荐", systemImage: "sparkles", value: AppTab.recommend) {
+            Tab("菜谱", systemImage: "book.closed", value: AppTab.recommend) {
                 RecommendView()
             }
             Tab("计划", systemImage: "calendar", value: AppTab.plan) {

@@ -290,6 +290,48 @@ struct OpenAICompatibleAIService: AIServiceProtocol {
         return payload.recipes.map { $0.toSnapshot() }
     }
 
+    func parseRecipeText(_ rawText: String) async throws -> RecipeSnapshot {
+        let config = try requireConfig()
+        let systemPrompt = """
+        你是食谱结构化拆解助手。请将用户粘贴的任意菜谱文案转化为统一、可量化的 JSON 格式，并估算单人份热量与三大营养素。
+        requiredCookwareCodes 仅使用以下标准代码：rice_cooker, steamer, wok, nonstick_pan, soup_pot, air_fryer, microwave, oven, induction, blender, health_pot, no_cook。
+        严格只输出 JSON 对象：
+        {
+          "title": "菜名",
+          "summary": "一句简短亮点",
+          "baseServings": 整数,
+          "prepMinutes": 整数,
+          "flavorTags": ["清淡|咸鲜|酸辣|重口"],
+          "goalTags": ["减脂|均衡|放纵"],
+          "includesInstantFood": true或false,
+          "requiredCookwareCodes": ["rice_cooker"],
+          "ingredients": [
+            {"name": "食材名", "amount": 数值, "unit": "g|ml|个|勺|袋|适量", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 数值}
+          ],
+          "steps": [
+            {"index": 1, "instruction": "步骤正文", "timerSeconds": 秒数或null}
+          ],
+          "perServingKcal": 数值,
+          "perServingProteinG": 数值,
+          "perServingCarbsG": 数值,
+          "perServingFatG": 数值
+        }
+        """
+        let raw = try await sendChatRequest(
+            config: config,
+            model: config.textModel,
+            systemPrompt: systemPrompt,
+            userText: rawText,
+            imagesJPEGData: [],
+            temperature: 0.1,
+            maxTokens: 1600
+        )
+        let decoded = try decodeJSON(RawGeneratedRecipe.self, from: raw)
+        var snapshot = decoded.toSnapshot()
+        snapshot.source = .importedText
+        return snapshot
+    }
+
     private func requireConfig() throws -> AIConfiguration {
         let config = configStore.load()
         guard config.isConfigured else {

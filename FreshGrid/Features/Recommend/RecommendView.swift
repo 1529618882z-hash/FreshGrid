@@ -1,43 +1,119 @@
 import SwiftUI
 
+private enum RecipeLibraryCategory: String, CaseIterable, Identifiable {
+    case all = "全部"
+    case mine = "我的菜谱"
+    case favorite = "收藏"
+    case riceCooker = "电饭煲"
+    case steamer = "电蒸锅"
+    case instant = "速食混搭"
+    case noCook = "免开火"
+    case fatLoss = "减脂"
+    case stockMatch = "按库存排序"
+
+    var id: String { rawValue }
+}
+
 struct RecommendView: View {
     @Environment(AppContainer.self) private var container
 
-    @State private var filter = RecommendationFilter()
-    @State private var showDecisionSheet = false
-    @State private var randomOnlyMode = false
-    @State private var showFavoritesOnly = false
+    @State private var selectedCategory: RecipeLibraryCategory = .all
+    @State private var filterText: String = ""
 
+    @State private var allRecipes: [RecipeSnapshot] = []
     @State private var inventorySnapshots: [InventoryItemSnapshot] = []
     @State private var allCookware: [CookwareItem] = []
-    @State private var localResults: [RecipeMatchResult] = []
+
+    @State private var showImportSheet = false
+    @State private var editorSeed: RecipeEditorSeed? = nil
+    @State private var selectedRecipe: RecipeSnapshot? = nil
+
+    // Secondary recommendation/AI sheet (used when user wants random pick or later connects AI)
+    @State private var decisionFilter = RecommendationFilter()
+    @State private var showDecisionSheet = false
     @State private var aiResults: [RecipeMatchResult] = []
     @State private var isGeneratingAI = false
     @State private var aiErrorMessage: String? = nil
 
-    @State private var selectedRecipe: RecipeSnapshot? = nil
-
     private var hasAIConfig: Bool {
         container.currentAIConfiguration().isConfigured
-    }
-
-    private var ownedCookwareCodes: Set<String> {
-        Set(allCookware.filter(\.isOwned).map { $0.code.isEmpty ? $0.name : $0.code })
     }
 
     private var ownedCookwareNames: [String] {
         allCookware.filter(\.isOwned).map(\.name)
     }
 
+    private var myRecipesCount: Int {
+        allRecipes.filter { $0.source != .seed }.count
+    }
+
+    private var displayedResults: [RecipeMatchResult] {
+        let available = inventorySnapshots.filter(\.isAvailableForCooking)
+        let keyword = filterText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+
+        let filtered = allRecipes.filter { rec in
+            let matchesCategory: Bool
+            switch selectedCategory {
+            case .all, .stockMatch:
+                matchesCategory = true
+            case .mine:
+                matchesCategory = rec.source != .seed
+            case .favorite:
+                matchesCategory = rec.isFavorite
+            case .riceCooker:
+                matchesCategory = rec.requiredCookwareCodes.contains("rice_cooker")
+            case .steamer:
+                matchesCategory = rec.requiredCookwareCodes.contains("steamer")
+            case .instant:
+                matchesCategory = rec.includesInstantFood
+            case .noCook:
+                matchesCategory = rec.requiredCookwareCodes.contains("no_cook") || rec.requiredCookwareCodes.contains("microwave")
+            case .fatLoss:
+                matchesCategory = rec.goalTags.contains("减脂")
+            }
+            guard matchesCategory else { return false }
+
+            if keyword.isEmpty { return true }
+            return rec.title.lowercased().contains(keyword)
+                || rec.summary.lowercased().contains(keyword)
+                || rec.flavorTags.contains(where: { $0.lowercased().contains(keyword) })
+                || rec.goalTags.contains(where: { $0.lowercased().contains(keyword) })
+                || rec.ingredients.contains(where: { $0.name.lowercased().contains(keyword) })
+        }
+
+        let evaluated = filtered.map { RecipeMatcher.evaluate(recipe: $0, availableItems: available) }
+
+        if selectedCategory == .stockMatch {
+            return evaluated.sorted { lhs, rhs in
+                if lhs.expiringMatchedNames.count != rhs.expiringMatchedNames.count {
+                    return lhs.expiringMatchedNames.count > rhs.expiringMatchedNames.count
+                }
+                if abs(lhs.score - rhs.score) > 0.001 {
+                    return lhs.score > rhs.score
+                }
+                return lhs.recipe.prepMinutes < rhs.recipe.prepMinutes
+            }
+        }
+
+        // Default library order: user's own recipes first, then favorites, then built-in recipes
+        return evaluated.sorted { lhs, rhs in
+            let lMine = lhs.recipe.source != .seed
+            let rMine = rhs.recipe.source != .seed
+            if lMine != rMine { return lMine }
+            if lhs.recipe.isFavorite != rhs.recipe.isFavorite { return lhs.recipe.isFavorite }
+            return lhs.recipe.prepMinutes < rhs.recipe.prepMinutes
+        }
+    }
+
     var body: some View {
         NavigationStack {
-            ZStack {
+            ZStack(alignment: .bottomTrailing) {
                 Color.appCanvas.ignoresSafeArea()
 
                 ScrollView {
                     LazyVStack(spacing: AppSpacing.sectionGap) {
-                        decisionHeroCard
-                        modeStatusBar
+                        quickImportBar
+                        categoryStrip
 
                         if let aiErrorMessage {
                             Text(aiErrorMessage)
@@ -47,92 +123,86 @@ struct RecommendView: View {
                                 .appContentCard(cornerRadius: AppRadius.compactCard, padding: 12)
                         }
 
-                        if !aiResults.isEmpty && !showFavoritesOnly {
-                            recipeSection(title: "AI 实时推荐", badge: "本次生成", list: aiResults)
+                        if !aiResults.isEmpty {
+                            recipeSection(title: "AI 推荐结果", countText: "\(aiResults.count) 道", list: aiResults)
                         }
 
-                        if displayedLocalResults.isEmpty {
-                            AppEmptyPlaceholder(
-                                icon: "fork.knife.circle",
-                                title: showFavoritesOnly ? "暂无收藏食谱" : "当前筛选无匹配食谱",
-                                subtitle: showFavoritesOnly
-                                    ? "在食谱详情页轻点星标即可收藏，AI 生成的食谱也可一键保存。"
-                                    : "尝试放宽耗时、口味或厨具筛选，或直接用 AI 根据当前条件即时生成。",
-                                actionTitle: "重置筛选条件"
-                            ) {
-                                showFavoritesOnly = false
-                                randomOnlyMode = false
-                                filter = RecommendationFilter(servings: defaultServings())
-                                refreshLocalMatches()
-                            }
-                            .appContentCard(cornerRadius: AppRadius.zoneCard, padding: 16)
+                        if displayedResults.isEmpty {
+                            emptyLibraryView
                         } else {
                             recipeSection(
-                                title: showFavoritesOnly ? "我的收藏" : (randomOnlyMode ? "免库存随机灵感" : "精选食谱匹配"),
-                                badge: "\(displayedLocalResults.count) 道",
-                                list: displayedLocalResults
+                                title: sectionHeaderTitle,
+                                countText: "\(displayedResults.count) 道",
+                                list: displayedResults
                             )
                         }
                     }
                     .padding(.horizontal, AppSpacing.screenHorizontal)
                     .padding(.top, 8)
-                    .padding(.bottom, 32)
+                    .padding(.bottom, 96)
                 }
+
+                floatingAddButton
+                    .padding(.trailing, AppSpacing.screenHorizontal)
+                    .padding(.bottom, 16)
             }
-            .navigationTitle("推荐")
+            .navigationTitle("菜谱")
+            .searchable(text: $filterText, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "筛选菜名、食材或口味")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button {
-                        withAnimation(.snappy(duration: 0.25)) {
-                            randomOnlyMode.toggle()
-                            filter.strategy = randomOnlyMode ? .randomNoInventory : .expiringFirst
-                            refreshLocalMatches()
-                        }
+                        pickRandomRecipe()
                     } label: {
-                        Label(
-                            randomOnlyMode ? "免库存" : "按库存",
-                            systemImage: randomOnlyMode ? "shuffle" : "refrigerator"
-                        )
+                        Image(systemName: "dice")
                     }
+                    .accessibilityLabel("随机抽一道菜")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
-                        withAnimation(.snappy(duration: 0.2)) {
-                            showFavoritesOnly.toggle()
-                        }
+                        showDecisionSheet = true
                     } label: {
-                        Image(systemName: showFavoritesOnly ? "star.fill" : "star")
-                            .foregroundStyle(showFavoritesOnly ? Color.appAccent : Color.primary)
+                        Image(systemName: "line.3.horizontal.decrease.circle")
                     }
-                    .accessibilityLabel("仅看收藏")
+                    .accessibilityLabel("按条件筛选与推荐")
+                }
+            }
+            .sheet(isPresented: $showImportSheet) {
+                RecipeImportSheet { parsedSnapshot in
+                    editorSeed = RecipeEditorSeed(recipe: parsedSnapshot, isEditingExisting: false)
+                }
+            }
+            .sheet(item: $editorSeed, onDismiss: reloadData) { seed in
+                RecipeEditorSheet(seed: seed) { saved in
+                    selectedCategory = .all
+                    reloadData()
+                    selectedRecipe = saved
                 }
             }
             .sheet(isPresented: $showDecisionSheet) {
                 QuickDecisionSheet(
-                    filter: $filter,
+                    filter: $decisionFilter,
                     cookware: allCookware,
                     hasAIConfig: hasAIConfig,
                     onApplyLocal: {
-                        randomOnlyMode = filter.strategy == .randomNoInventory
-                        showFavoritesOnly = false
-                        refreshLocalMatches()
+                        selectedCategory = decisionFilter.strategy == .randomNoInventory ? .all : .stockMatch
+                        if decisionFilter.strategy == .randomNoInventory {
+                            pickRandomRecipe()
+                        }
                     },
                     onGenerateAI: {
-                        randomOnlyMode = filter.strategy == .randomNoInventory
-                        showFavoritesOnly = false
                         Task { await generateWithAI() }
                     }
                 )
             }
             .navigationDestination(item: $selectedRecipe) { recipe in
-                RecipeDetailView(initialRecipe: recipe, initialServings: filter.servings)
+                RecipeDetailView(initialRecipe: recipe, initialServings: defaultServings())
             }
             .onAppear {
-                loadInitialContext()
+                reloadData()
                 consumePendingIntentIfNeeded()
             }
             .onChange(of: container.dataRevision) { _, _ in
-                loadInitialContext()
+                reloadData()
             }
             .onChange(of: container.pendingRandomRecommendTrigger) { _, _ in
                 consumePendingIntentIfNeeded()
@@ -140,97 +210,112 @@ struct RecommendView: View {
         }
     }
 
-    private var displayedLocalResults: [RecipeMatchResult] {
-        if showFavoritesOnly {
-            return localResults.filter { $0.recipe.isFavorite }
+    private var sectionHeaderTitle: String {
+        switch selectedCategory {
+        case .all: return "全部菜谱"
+        case .mine: return "我的导入与自建"
+        default: return selectedCategory.rawValue
         }
-        return localResults
     }
 
-    private var decisionHeroCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("不知道吃什么")
-                        .font(.title3.weight(.bold))
-                    Text(heroSubtitle)
-                        .font(.footnote)
+    private var quickImportBar: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("我的统一菜谱库")
+                        .font(.headline.weight(.bold))
+                    Text("共 \(allRecipes.count) 道 · 自建与导入 \(myRecipesCount) 道")
+                        .font(.caption)
+                        .monospacedDigit()
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button {
-                    filter.strategy = .randomNoInventory
-                    randomOnlyMode = true
-                    refreshLocalMatches()
-                } label: {
-                    Image(systemName: "dice")
-                        .font(.title3)
-                        .frame(width: 40, height: 40)
+                if isGeneratingAI {
+                    ProgressView().controlSize(.small)
                 }
-                .buttonStyle(.glass)
-                .accessibilityLabel("换一批随机推荐")
-            }
-
-            HStack(spacing: 8) {
-                activeFilterTag("\(filter.servings) 人食")
-                if filter.flavor != .any { activeFilterTag(filter.flavor.rawValue) }
-                if let goal = filter.goal { activeFilterTag(goal.title) }
-                if filter.mealStyle != .any { activeFilterTag(filter.mealStyle.rawValue) }
-                if filter.maxPrepMinutes != .unlimited { activeFilterTag(filter.maxPrepMinutes.title) }
             }
 
             HStack(spacing: 10) {
                 Button {
-                    showDecisionSheet = true
+                    showImportSheet = true
                 } label: {
-                    Label("打开选餐条件", systemImage: "slider.horizontal.3")
+                    Label("导入文案转化", systemImage: "doc.text.magnifyingglass")
                         .font(.subheadline.weight(.semibold))
-                        .frame(maxWidth: .infinity, minHeight: 42)
+                        .frame(maxWidth: .infinity, minHeight: 40)
                 }
-                .buttonStyle(.glassProminent)
+                .buttonStyle(.borderedProminent)
                 .tint(Color.appAccent)
 
-                if hasAIConfig {
-                    Button {
-                        Task { await generateWithAI() }
-                    } label: {
-                        if isGeneratingAI {
-                            ProgressView().controlSize(.small)
-                                .frame(width: 88, height: 42)
-                        } else {
-                            Label("AI 生成", systemImage: "sparkles")
-                                .font(.subheadline.weight(.medium))
-                                .frame(minWidth: 88, minHeight: 42)
+                Button {
+                    editorSeed = RecipeEditorSeed(recipe: nil, isEditingExisting: false)
+                } label: {
+                    Label("手动新建", systemImage: "square.and.pencil")
+                        .font(.subheadline.weight(.medium))
+                        .frame(maxWidth: .infinity, minHeight: 40)
+                }
+                .buttonStyle(.bordered)
+            }
+        }
+        .appContentCard(cornerRadius: AppRadius.zoneCard, padding: 14)
+    }
+
+    private var categoryStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(RecipeLibraryCategory.allCases) { cat in
+                    let label = (cat == .mine && myRecipesCount > 0) ? "\(cat.rawValue) \(myRecipesCount)" : cat.rawValue
+                    SelectableCapsuleChip(
+                        title: label,
+                        isSelected: selectedCategory == cat
+                    ) {
+                        withAnimation(.snappy(duration: 0.2)) {
+                            selectedCategory = cat
                         }
                     }
-                    .buttonStyle(.glass)
-                    .disabled(isGeneratingAI)
+                }
+            }
+        }
+    }
+
+    private var emptyLibraryView: some View {
+        Group {
+            if selectedCategory == .mine {
+                AppEmptyPlaceholder(
+                    icon: "doc.text.badge.plus",
+                    title: "还没有导入或自建菜谱",
+                    subtitle: "粘贴你写好的菜谱文案，离线即可自动拆解为带用量、热量与步骤计时的统一格式。",
+                    actionTitle: "导入第一道菜谱"
+                ) {
+                    showImportSheet = true
+                }
+            } else if selectedCategory == .favorite {
+                AppEmptyPlaceholder(
+                    icon: "star",
+                    title: "暂无收藏菜谱",
+                    subtitle: "点开任意菜谱，点击右上角星标即可加入收藏。"
+                )
+            } else {
+                AppEmptyPlaceholder(
+                    icon: "book.closed",
+                    title: "未找到匹配菜谱",
+                    subtitle: "清空搜索关键词或直接导入自己的菜谱。",
+                    actionTitle: "显示全部菜谱"
+                ) {
+                    filterText = ""
+                    selectedCategory = .all
                 }
             }
         }
         .appContentCard(cornerRadius: AppRadius.zoneCard, padding: 16)
     }
 
-    private var modeStatusBar: some View {
-        HStack(spacing: 8) {
-            Image(systemName: hasAIConfig ? "sparkles" : "internaldrive")
-                .font(.caption)
-                .foregroundStyle(Color.appAccent)
-            Text(hasAIConfig ? "已连接 AI 模型，支持实时生成与本地种子库双模式" : "当前为本地推荐模式，配置 AI Key 后可按冰箱实时生成")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Spacer()
-        }
-        .padding(.horizontal, 4)
-    }
-
-    private func recipeSection(title: String, badge: String, list: [RecipeMatchResult]) -> some View {
+    private func recipeSection(title: String, countText: String, list: [RecipeMatchResult]) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text(title)
                     .font(.headline.weight(.semibold))
                 Spacer()
-                Text(badge)
+                Text(countText)
                     .font(.caption.weight(.medium))
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
@@ -238,60 +323,58 @@ struct RecommendView: View {
             .padding(.horizontal, 2)
 
             ForEach(list) { result in
-                RecipeMatchCard(result: result, servings: filter.servings) {
+                RecipeLibraryCard(result: result) {
                     selectedRecipe = result.recipe
                 }
             }
         }
     }
 
-    private func activeFilterTag(_ text: String) -> some View {
-        Text(text)
-            .font(.caption2.weight(.medium))
-            .monospacedDigit()
-            .foregroundStyle(Color.appAccent)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(Color.appAccentSoft, in: Capsule())
+    private var floatingAddButton: some View {
+        Menu {
+            Button {
+                showImportSheet = true
+            } label: {
+                Label("导入菜谱文案自动转化", systemImage: "doc.text.magnifyingglass")
+            }
+            Button {
+                editorSeed = RecipeEditorSeed(recipe: nil, isEditingExisting: false)
+            } label: {
+                Label("手动新建菜谱", systemImage: "square.and.pencil")
+            }
+            if hasAIConfig {
+                Button {
+                    Task { await generateWithAI() }
+                } label: {
+                    Label("AI 按库存推荐 3 道", systemImage: "sparkles")
+                }
+            }
+        } label: {
+            Label("添加菜谱", systemImage: "plus")
+                .font(.subheadline.weight(.semibold))
+                .padding(.horizontal, 6)
+                .frame(height: 36)
+        }
+        .buttonStyle(.glassProminent)
+        .tint(Color.appAccent)
     }
 
-    private var heroSubtitle: String {
-        let expiringCount = inventorySnapshots.filter { $0.urgency == .urgent || $0.urgency == .soon }.count
-        if randomOnlyMode {
-            return "当前已切换免库存随机灵感，直接按口味与厨具探索"
+    private func pickRandomRecipe() {
+        let pool = displayedResults.isEmpty ? allRecipes : displayedResults.map(\.recipe)
+        if let picked = pool.randomElement() {
+            selectedRecipe = picked
         }
-        if expiringCount > 0 {
-            return "冰箱有 \(expiringCount) 项临期食材待优先消耗，已关联 \(ownedCookwareNames.count) 件厨具"
-        }
-        if inventorySnapshots.isEmpty {
-            return "尚未录入库存，可先浏览内置一人食与电饭煲食谱或切换随机灵感"
-        }
-        return "已同步 \(inventorySnapshots.count) 项在库食材与 \(ownedCookwareNames.count) 件已拥有厨具"
     }
 
     private func defaultServings() -> Int {
         (try? container.settings.fetchOrCreateSettings().defaultServings) ?? 1
     }
 
-    private func loadInitialContext() {
+    private func reloadData() {
         let items = (try? container.inventory.fetchActiveItems()) ?? []
         inventorySnapshots = items.map { $0.makeSnapshot() }
         allCookware = (try? container.cookware.fetchAll()) ?? []
-        if filter.servings < 1 {
-            filter.servings = defaultServings()
-        }
-        refreshLocalMatches()
-    }
-
-    private func refreshLocalMatches() {
-        let savedRecipes = (try? container.recipe.fetchAll()) ?? []
-        let snapshots = savedRecipes.map { $0.makeSnapshot() }
-        localResults = RecipeMatcher.match(
-            recipes: snapshots,
-            inventory: inventorySnapshots,
-            ownedCookwareCodes: ownedCookwareCodes,
-            filter: filter
-        )
+        allRecipes = ((try? container.recipe.fetchAll()) ?? []).map { $0.makeSnapshot() }
     }
 
     private func generateWithAI() async {
@@ -303,7 +386,7 @@ struct RecommendView: View {
             let generated = try await container.aiService.recommendRecipes(
                 inventory: inventorySnapshots,
                 ownedCookwareNames: ownedCookwareNames,
-                filter: filter,
+                filter: decisionFilter,
                 remainingDailyBudget: remaining
             )
             let available = inventorySnapshots.filter(\.isAvailableForCooking)
@@ -316,22 +399,19 @@ struct RecommendView: View {
     private func consumePendingIntentIfNeeded() {
         if container.pendingRandomRecommendTrigger {
             container.pendingRandomRecommendTrigger = false
-            randomOnlyMode = true
-            filter.strategy = .randomNoInventory
-            refreshLocalMatches()
+            pickRandomRecipe()
         }
     }
 }
 
-private struct RecipeMatchCard: View {
+private struct RecipeLibraryCard: View {
     let result: RecipeMatchResult
-    let servings: Int
     let action: () -> Void
 
     var body: some View {
         let recipe = result.recipe
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 9) {
                 HStack(alignment: .top, spacing: 10) {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 6) {
@@ -370,7 +450,7 @@ private struct RecipeMatchCard: View {
                     HStack(spacing: 5) {
                         Image(systemName: "clock.badge.exclamationmark")
                             .font(.caption2)
-                        Text("消耗临期：\(result.expiringMatchedNames.joined(separator: "、"))")
+                        Text("可消耗临期：\(result.expiringMatchedNames.joined(separator: "、"))")
                             .font(.caption2.weight(.semibold))
                             .lineLimit(1)
                     }
@@ -380,11 +460,7 @@ private struct RecipeMatchCard: View {
                     .background(Color.statusSoon.opacity(0.14), in: Capsule())
                 }
 
-                Text(result.reasonText)
-                    .font(.caption)
-                    .foregroundStyle(Color.appAccent)
-
-                HStack(spacing: 10) {
+                HStack(spacing: 8) {
                     Label("\(recipe.prepMinutes) 分钟", systemImage: "timer")
                         .monospacedDigit()
 
@@ -396,7 +472,7 @@ private struct RecipeMatchCard: View {
                     }
 
                     if recipe.includesInstantFood {
-                        Text("速食混搭")
+                        Text("速食")
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
                             .background(Color.appSurfaceSecondary, in: Capsule())
@@ -404,15 +480,15 @@ private struct RecipeMatchCard: View {
 
                     Spacer()
 
-                    if recipe.source == .aiGenerated {
-                        Text("AI")
-                            .font(.caption2.weight(.bold))
+                    if recipe.source != .seed {
+                        Text(recipe.source.title)
+                            .font(.caption2.weight(.semibold))
                             .foregroundStyle(Color.appAccent)
-                            .padding(.horizontal, 6)
+                            .padding(.horizontal, 7)
                             .padding(.vertical, 2)
                             .background(Color.appAccentSoft, in: Capsule())
                     } else if result.mainMatchRatio > 0 {
-                        Text("匹配 \(Int((result.mainMatchRatio * 100).rounded()))%")
+                        Text("库内 \(Int((result.mainMatchRatio * 100).rounded()))%")
                             .font(.caption2.weight(.semibold))
                             .monospacedDigit()
                             .foregroundStyle(result.mainMatchRatio >= 0.7 ? Color.statusFresh : Color.secondary)

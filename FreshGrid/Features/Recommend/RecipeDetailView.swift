@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct RecipeDetailView: View {
+    @Environment(\.dismiss) private var dismiss
     @Environment(AppContainer.self) private var container
 
     let initialRecipe: RecipeSnapshot
@@ -8,6 +9,7 @@ struct RecipeDetailView: View {
     @State private var servings: Int
     @State private var inventorySnapshots: [InventoryItemSnapshot] = []
     @State private var showDeductionSheet = false
+    @State private var showEditSheet = false
     @State private var showAddToPlanDialog = false
     @State private var bannerNote: String? = nil
 
@@ -81,7 +83,10 @@ struct RecipeDetailView: View {
         .navigationTitle(recipe.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button("编辑") {
+                    showEditSheet = true
+                }
                 Button {
                     toggleFavorite()
                 } label: {
@@ -90,6 +95,18 @@ struct RecipeDetailView: View {
                 }
                 .accessibilityLabel(recipe.isFavorite ? "取消收藏" : "收藏食谱")
             }
+        }
+        .sheet(isPresented: $showEditSheet) {
+            RecipeEditorSheet(
+                seed: RecipeEditorSeed(recipe: recipe, isEditingExisting: true),
+                onSaved: { updated in
+                    recipe = updated
+                    bannerNote = "菜谱已更新。"
+                },
+                onDeleted: {
+                    dismiss()
+                }
+            )
         }
         .confirmationDialog("添加到今日哪一餐", isPresented: $showAddToPlanDialog, titleVisibility: .visible) {
             ForEach(MealSlot.allCases) { slot in

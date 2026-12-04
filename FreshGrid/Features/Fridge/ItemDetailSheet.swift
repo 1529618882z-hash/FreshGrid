@@ -70,6 +70,7 @@ struct ItemDetailSheet: View {
                 coverStyle: item.coverStyle,
                 bowlTemplate: item.bowlTemplate,
                 itemKind: item.itemKind,
+                foodGroup: item.foodGroup,
                 size: 78,
                 overlayBadgeText: item.expiryAt == nil ? nil : item.expiryBadgeText()
             )
@@ -78,7 +79,7 @@ struct ItemDetailSheet: View {
                 Text(item.name)
                     .font(.title3.weight(.bold))
                 HStack(spacing: 6) {
-                    Text(item.itemKind.title)
+                    Text(item.foodGroup.title)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     if let brand = item.brand, !brand.isEmpty {

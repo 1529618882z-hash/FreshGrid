@@ -51,6 +51,19 @@ struct KitchenView: View {
                         }
                     }
 
+                    NavigationLink {
+                        BarcodeSettingsView()
+                    } label: {
+                        HStack {
+                            Label("条码数据源", systemImage: "barcode.viewfinder")
+                            Spacer()
+                            Text(container.currentBarcodeConfig().summaryLabel)
+                                .font(.footnote)
+                                .foregroundStyle(container.currentBarcodeConfig().hasMXNZP || container.currentBarcodeConfig().hasCustomAPI ? Color.appAccent : Color.secondary)
+                                .lineLimit(1)
+                        }
+                    }
+
                     Button {
                         showGoalSheet = true
                     } label: {

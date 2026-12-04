@@ -7,6 +7,7 @@ final class InventoryItem {
     var name: String = ""
     var brand: String? = nil
     var itemKindRaw: String = InventoryItemKind.fresh.rawValue
+    var foodGroupRaw: String = ""
     var categoryTag: String = "other"
     var zone: StorageZone? = nil
     var measureModeRaw: String = MeasureMode.exact.rawValue
@@ -42,6 +43,7 @@ final class InventoryItem {
         name: String,
         brand: String? = nil,
         itemKind: InventoryItemKind = .fresh,
+        foodGroup: FoodCategoryGroup? = nil,
         categoryTag: String = "other",
         zone: StorageZone? = nil,
         measureMode: MeasureMode? = nil,
@@ -73,6 +75,7 @@ final class InventoryItem {
         self.name = name
         self.brand = brand
         self.itemKindRaw = itemKind.rawValue
+        self.foodGroupRaw = (foodGroup ?? FoodCategoryGroup.defaultGroup(for: itemKind)).rawValue
         self.categoryTag = categoryTag
         self.zone = zone
         self.measureModeRaw = (measureMode ?? itemKind.defaultMeasureMode).rawValue
@@ -107,6 +110,14 @@ final class InventoryItem {
     var itemKind: InventoryItemKind {
         get { InventoryItemKind(rawValue: itemKindRaw) ?? .fresh }
         set { itemKindRaw = newValue.rawValue }
+    }
+
+    var foodGroup: FoodCategoryGroup {
+        get { FoodCategoryGroup(rawValue: foodGroupRaw) ?? FoodCategoryGroup.defaultGroup(for: itemKind) }
+        set {
+            foodGroupRaw = newValue.rawValue
+            itemKindRaw = newValue.itemKind.rawValue
+        }
     }
 
     var measureMode: MeasureMode {

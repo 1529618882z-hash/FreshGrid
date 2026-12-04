@@ -300,6 +300,134 @@ struct FreshGridDomainTests {
         #expect(refreshed?.quantity == 0)
     }
 
+    @Test func localRecipeTextParserExtractsStructureAndTimers() {
+        let rules = [
+            ShelfLifeRule(
+                categoryTag: "tomato",
+                displayName: "番茄",
+                keywords: ["番茄", "西红柿"],
+                defaultKind: "fresh",
+                foodGroup: "vegetable",
+                chilledUnopened: 7,
+                chilledOpened: 3,
+                softFreezeUnopened: 8,
+                softFreezeOpened: 4,
+                frozenUnopened: 90,
+                frozenOpened: 45,
+                pantryUnopened: 4,
+                pantryOpened: 2,
+                defaultKcalPer100g: 18,
+                defaultProteinPer100g: 0.9,
+                defaultCarbsPer100g: 3.9,
+                defaultFatPer100g: 0.2,
+                defaultUnitHint: "g",
+                gramsPerPiece: 180
+            ),
+            ShelfLifeRule(
+                categoryTag: "beefTenderloin",
+                displayName: "牛里脊",
+                keywords: ["牛里脊"],
+                defaultKind: "fresh",
+                foodGroup: "meat",
+                chilledUnopened: 3,
+                chilledOpened: 2,
+                softFreezeUnopened: 6,
+                softFreezeOpened: 3,
+                frozenUnopened: 180,
+                frozenOpened: 90,
+                pantryUnopened: 1,
+                pantryOpened: 1,
+                defaultKcalPer100g: 107,
+                defaultProteinPer100g: 21.5,
+                defaultCarbsPer100g: 0.2,
+                defaultFatPer100g: 2.3,
+                defaultUnitHint: "g",
+                gramsPerPiece: nil
+            )
+        ]
+
+        let raw = """
+        电饭煲番茄牛肉
+        2人份，耗时约25分钟
+        食材：
+        牛里脊 200g
+        番茄 2个
+        盐适量
+        步骤：
+        1. 牛里脊切片腌制10分钟。
+        2. 放入电饭煲焖15分钟出锅。
+        """
+
+        let parsed = LocalRecipeTextParser.parse(rawText: raw, rules: rules)
+        #expect(parsed.title == "电饭煲番茄牛肉")
+        #expect(parsed.baseServings == 2)
+        #expect(parsed.prepMinutes == 25)
+        #expect(parsed.requiredCookwareCodes.contains("rice_cooker"))
+        #expect(parsed.ingredients.count == 3)
+        #expect(parsed.steps.count == 2)
+        #expect(parsed.steps[0].timerSeconds == 600)
+        #expect(parsed.steps[1].timerSeconds == 900)
+        #expect(parsed.perServingNutrition.kcal > 100)
+        #expect(parsed.perServingNutrition.proteinG >= 20)
+    }
+
+    @Test func offlineNutritionOCRConvertsKJToKcal() {
+        let sample = """
+        营养成分表
+        项目 每100ml NRV%
+        能量 180千焦 2%
+        蛋白质 3.4克 6%
+        脂肪 3.3g 6%
+        碳水化合物 4.9g 2%
+        """
+        let result = OfflineNutritionOCRService.parseNutritionText(sample)
+        #expect(result.basis == .per100ml)
+        #expect(result.matchedFieldCount == 4)
+        #expect(abs(result.nutrition.kcal - 43) <= 1)
+        #expect(abs(result.nutrition.proteinG - 3.4) < 0.01)
+        #expect(abs(result.nutrition.fatG - 3.3) < 0.01)
+        #expect(abs(result.nutrition.carbsG - 4.9) < 0.01)
+    }
+
+    @Test func foodSuggestionsPrioritizeExactOverGeneric() {
+        let generic = ShelfLifeRule(
+            categoryTag: "beefGeneric", displayName: "牛肉", keywords: ["牛肉"],
+            defaultKind: "fresh", foodGroup: "meat",
+            chilledUnopened: 3, chilledOpened: 2, softFreezeUnopened: 6, softFreezeOpened: 3,
+            frozenUnopened: 180, frozenOpened: 90, pantryUnopened: 1, pantryOpened: 1,
+            defaultKcalPer100g: 125, defaultProteinPer100g: 20, defaultCarbsPer100g: 0.5, defaultFatPer100g: 4
+        )
+        let brisket = ShelfLifeRule(
+            categoryTag: "beefBrisket", displayName: "牛腩", keywords: ["牛腩"],
+            defaultKind: "fresh", foodGroup: "meat",
+            chilledUnopened: 3, chilledOpened: 2, softFreezeUnopened: 6, softFreezeOpened: 3,
+            frozenUnopened: 180, frozenOpened: 90, pantryUnopened: 1, pantryOpened: 1,
+            defaultKcalPer100g: 198, defaultProteinPer100g: 17.8, defaultCarbsPer100g: 0.4, defaultFatPer100g: 13.9
+        )
+        let matched = ShelfLifeCalculator.matchRule(name: "新鲜牛腩块", rules: [generic, brisket])
+        #expect(matched?.categoryTag == "beefBrisket")
+
+        let suggestions = ShelfLifeCalculator.searchSuggestions(query: "牛", rules: [generic, brisket])
+        #expect(suggestions.count == 2)
+    }
+
+    @Test @MainActor func recipeRepositoryUpsertAndDelete() throws {
+        let modelContainer = AppModelContainerFactory.makeContainer(inMemory: true)
+        let repo = SwiftDataRecipeRepository(context: modelContainer.mainContext)
+        let snapshot = makeRecipe(title: "自建测试菜", cookware: ["wok"], ingredients: ["番茄"])
+
+        _ = try repo.upsertRecipe(snapshot)
+        #expect((try repo.fetchRecipe(id: snapshot.id))?.title == "自建测试菜")
+
+        var edited = snapshot
+        edited.title = "修改后菜名"
+        _ = try repo.upsertRecipe(edited)
+        #expect((try repo.fetchRecipe(id: snapshot.id))?.title == "修改后菜名")
+
+        try repo.deleteRecipe(id: snapshot.id)
+        #expect((try repo.fetchRecipe(id: snapshot.id)) == nil)
+    }
+
     // MARK: - Helpers
 
     private func makeSnapshot(name: String, daysLeft: Int, urgency: ExpiryUrgency) -> InventoryItemSnapshot {
