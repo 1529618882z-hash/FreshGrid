@@ -393,12 +393,15 @@ final class SwiftDataRecipeRepository: RecipeRepositoryProtocol {
 
     func fetchAll() throws -> [Recipe] {
         let descriptor = FetchDescriptor<Recipe>(
-            sortBy: [
-                SortDescriptor(\.isFavorite, order: .reverse),
-                SortDescriptor(\.createdAt, order: .reverse)
-            ]
+            sortBy: [SortDescriptor(\.createdAt, order: .reverse)]
         )
-        return try context.fetch(descriptor)
+        let fetched = try context.fetch(descriptor)
+        return fetched.sorted { lhs, rhs in
+            if lhs.isFavorite != rhs.isFavorite {
+                return lhs.isFavorite && !rhs.isFavorite
+            }
+            return lhs.createdAt > rhs.createdAt
+        }
     }
 
     func fetchRecipe(id: UUID) throws -> Recipe? {
