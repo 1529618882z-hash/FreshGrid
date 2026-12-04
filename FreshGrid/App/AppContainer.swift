@@ -19,6 +19,7 @@ final class AppContainer {
     let aiService: any AIServiceProtocol
     let barcodeConfigStore: BarcodeSourceConfigStore
     let recipeFolderStore: RecipeFolderStore
+    let consumableStore: ConsumableCountdownStore
     let barcodeLookup: OpenFoodFactsService
     let openFoodFacts: any OpenFoodFactsServiceProtocol
     let cutoutService: any CutoutServiceProtocol
@@ -34,6 +35,7 @@ final class AppContainer {
     var barcodeConfigRevision: Int = 0
     var recipeLibraryTitle: String
     var recipeFolders: [String]
+    var consumables: [ConsumableCountdown]
 
     @ObservationIgnored private var cachedAIConfig: AIConfiguration
     @ObservationIgnored private var cachedBarcodeConfig: BarcodeSourceConfig
@@ -44,6 +46,7 @@ final class AppContainer {
         aiService: (any AIServiceProtocol)? = nil,
         barcodeConfigStore: BarcodeSourceConfigStore = BarcodeSourceConfigStore(),
         recipeFolderStore: RecipeFolderStore = RecipeFolderStore(),
+        consumableStore: ConsumableCountdownStore = ConsumableCountdownStore(),
         openFoodFacts: (any OpenFoodFactsServiceProtocol)? = nil,
         cutoutService: any CutoutServiceProtocol = VisionCutoutService(),
         mediaStore: MediaFileStore = .shared,
@@ -66,6 +69,8 @@ final class AppContainer {
         self.recipeFolderStore = recipeFolderStore
         self.recipeLibraryTitle = recipeFolderStore.loadLibraryTitle()
         self.recipeFolders = recipeFolderStore.loadFolders()
+        self.consumableStore = consumableStore
+        self.consumables = consumableStore.loadAll()
         let multiSource = OpenFoodFactsService(configStore: barcodeConfigStore)
         self.barcodeLookup = multiSource
         self.openFoodFacts = openFoodFacts ?? multiSource
@@ -143,6 +148,66 @@ final class AppContainer {
         try? recipe.clearFolder(named: name)
         recipeFolders = recipeFolderStore.deleteFolder(name)
         notifyDataChanged()
+    }
+
+    func upsertConsumable(_ item: ConsumableCountdown) {
+        var list = consumables
+        if let idx = list.firstIndex(where: { $0.id == item.id }) {
+            list[idx] = item
+        } else {
+            list.append(item)
+        }
+        consumables = list
+        consumableStore.saveAll(list)
+        syncConsumableNotifications()
+    }
+
+    func deleteConsumable(id: UUID) {
+        var list = consumables
+        list.removeAll { $0.id == id }
+        consumables = list
+        consumableStore.saveAll(list)
+        syncConsumableNotifications()
+    }
+
+    func markConsumableReplaced(id: UUID, at date: Date = Date()) {
+        var list = consumables
+        guard let idx = list.firstIndex(where: { $0.id == id }) else { return }
+        list[idx].markReplaced(at: date)
+        consumables = list
+        consumableStore.saveAll(list)
+        syncConsumableNotifications()
+    }
+
+    func undoConsumableReplace(id: UUID) {
+        var list = consumables
+        guard let idx = list.firstIndex(where: { $0.id == id }) else { return }
+        if list[idx].undoLastReplace() {
+            consumables = list
+            consumableStore.saveAll(list)
+            syncConsumableNotifications()
+        }
+    }
+
+    func dueConsumablesCount(referenceDate: Date = Date()) -> Int {
+        let cal = Calendar.current
+        return consumables.filter { $0.isAttentionNeeded(referenceDate: referenceDate, calendar: cal) }.count
+    }
+
+    func syncConsumableNotifications() {
+        let profile = try? settings.fetchOrCreateSettings()
+        let hour = profile?.reminderHour ?? 9
+        let minute = profile?.reminderMinute ?? 0
+        let enabled = profile?.expiryRemindersEnabled ?? true
+        let snapshot = consumables
+        Task {
+            await NotificationService.shared.rescheduleConsumableReminders(
+                items: snapshot,
+                hour: hour,
+                minute: minute,
+                enabled: enabled
+            )
+        }
     }
 
     func syncExpiryNotifications() {

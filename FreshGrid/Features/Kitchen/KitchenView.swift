@@ -39,6 +39,31 @@ struct KitchenView: View {
                     }
 
                     NavigationLink {
+                        ConsumablesView()
+                    } label: {
+                        let dueCount = container.dueConsumablesCount()
+                        HStack {
+                            Label("耗材倒计时", systemImage: "hourglass")
+                            Spacer()
+                            if container.consumables.isEmpty {
+                                Text("点击添加")
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                            } else if dueCount > 0 {
+                                Text("待更换 \(dueCount)/\(container.consumables.count)")
+                                    .font(.footnote.weight(.semibold))
+                                    .monospacedDigit()
+                                    .foregroundStyle(Color.statusSoon)
+                            } else {
+                                Text("共 \(container.consumables.count) 项")
+                                    .font(.footnote)
+                                    .monospacedDigit()
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+
+                    NavigationLink {
                         AISettingsView()
                     } label: {
                         HStack {
@@ -206,5 +231,6 @@ struct KitchenView: View {
 
         try? container.settings.saveSettings()
         container.syncExpiryNotifications()
+        container.syncConsumableNotifications()
     }
 }

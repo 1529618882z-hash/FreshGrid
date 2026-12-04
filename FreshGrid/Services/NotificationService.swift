@@ -5,6 +5,7 @@ actor NotificationService {
     static let shared = NotificationService()
 
     private let expiryPrefix = "freshgrid.expiry."
+    private let consumablePrefix = "freshgrid.consumable."
     private let fastingOpenId = "freshgrid.fasting.open"
     private let fastingCloseId = "freshgrid.fasting.close"
 
@@ -127,5 +128,64 @@ actor NotificationService {
                 trigger: UNCalendarNotificationTrigger(dateMatching: endComps, repeats: true)
             )
         )
+    }
+
+    func rescheduleConsumableReminders(
+        items: [ConsumableCountdown],
+        hour: Int,
+        minute: Int,
+        enabled: Bool
+    ) async {
+        let center = UNUserNotificationCenter.current()
+        let pending = await center.pendingNotificationRequests()
+        let oldIds = pending.map(\.identifier).filter { $0.hasPrefix(consumablePrefix) }
+        if !oldIds.isEmpty {
+            center.removePendingNotificationRequests(withIdentifiers: oldIds)
+        }
+
+        guard enabled else { return }
+
+        let settings = await center.notificationSettings()
+        guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else {
+            return
+        }
+
+        let calendar = Calendar.current
+        let now = Date()
+        var scheduledCount = 0
+        // Keep within iOS 64 pending local notifications budget (48 expiry + 12 consumable + 2 fasting)
+        let maxConsumableNotifications = 12
+
+        let active = items
+            .filter(\.reminderEnabled)
+            .sorted { $0.dueDate(calendar: calendar) < $1.dueDate(calendar: calendar) }
+
+        for item in active {
+            let due = item.dueDate(calendar: calendar)
+            let leads = item.remindLeadDays > 0 ? [item.remindLeadDays, 0] : [0]
+            for lead in leads {
+                guard scheduledCount < maxConsumableNotifications else { return }
+                guard let fireDay = calendar.date(byAdding: .day, value: -lead, to: due) else { continue }
+                var comps = calendar.dateComponents([.year, .month, .day], from: fireDay)
+                comps.hour = hour
+                comps.minute = minute
+                guard let fireDate = calendar.date(from: comps), fireDate > now else { continue }
+
+                let content = UNMutableNotificationContent()
+                if lead == 0 {
+                    content.title = "耗材今日需更换"
+                    content.body = "「\(item.name)」已到达 \(item.cycleDays) 天更换周期。"
+                } else {
+                    content.title = "耗材更换提醒"
+                    content.body = "「\(item.name)」还有 \(lead) 天到达更换周期。"
+                }
+                content.sound = .default
+
+                let id = "\(consumablePrefix)\(item.id.uuidString).\(lead)"
+                let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)
+                try? await center.add(UNNotificationRequest(identifier: id, content: content, trigger: trigger))
+                scheduledCount += 1
+            }
+        }
     }
 }

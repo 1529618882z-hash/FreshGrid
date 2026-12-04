@@ -42,6 +42,7 @@ struct FridgeView: View {
     @State private var lastLoadedRevision: Int = -1
 
     @State private var showZoneEditor = false
+    @State private var showConsumablesSheet = false
     @State private var showBarcodeScanner = false
     @State private var showVisionImport = false
     @State private var visionImportMode: AIVisionImportMode = .items
@@ -65,8 +66,9 @@ struct FridgeView: View {
 
                 ScrollView {
                     LazyVStack(spacing: AppSpacing.sectionGap) {
-                        if expiredCount > 0 || soonCount > 0 {
-                            expiryAlertStrip
+                        let dueConsumables = container.dueConsumablesCount()
+                        if expiredCount > 0 || soonCount > 0 || dueConsumables > 0 {
+                            expiryAlertStrip(dueConsumables: dueConsumables)
                         }
 
                         if activeItems.isEmpty && displayMode == .list {
@@ -135,6 +137,16 @@ struct FridgeView: View {
             }
             .sheet(isPresented: $showZoneEditor, onDismiss: { reloadData(force: true) }) {
                 ZoneEditorSheet()
+            }
+            .sheet(isPresented: $showConsumablesSheet) {
+                NavigationStack {
+                    ConsumablesView()
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button("关闭") { showConsumablesSheet = false }
+                            }
+                        }
+                }
             }
             .sheet(item: $editorDraft, onDismiss: { reloadData(force: false) }) { seed in
                 ItemEditorSheet(seed: seed, zones: zones)
@@ -210,15 +222,17 @@ struct FridgeView: View {
         }
     }
 
-    private var expiryAlertStrip: some View {
+    private func expiryAlertStrip(dueConsumables: Int) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                alertCapsule(
-                    title: "全部 \(activeItems.count)",
-                    tint: .appAccent,
-                    selected: urgencyFilter == .all
-                ) {
-                    urgencyFilter = .all
+                if expiredCount > 0 || soonCount > 0 {
+                    alertCapsule(
+                        title: "全部 \(activeItems.count)",
+                        tint: .appAccent,
+                        selected: urgencyFilter == .all
+                    ) {
+                        urgencyFilter = .all
+                    }
                 }
 
                 if expiredCount > 0 {
@@ -238,6 +252,16 @@ struct FridgeView: View {
                         selected: urgencyFilter == .expiringSoon
                     ) {
                         urgencyFilter = urgencyFilter == .expiringSoon ? .all : .expiringSoon
+                    }
+                }
+
+                if dueConsumables > 0 {
+                    alertCapsule(
+                        title: "耗材待换 \(dueConsumables)",
+                        tint: .statusSoon,
+                        selected: false
+                    ) {
+                        showConsumablesSheet = true
                     }
                 }
             }

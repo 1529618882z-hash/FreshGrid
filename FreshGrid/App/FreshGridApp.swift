@@ -13,6 +13,7 @@ struct FreshGridApp: App {
                 .task {
                     container.syncExpiryNotifications()
                     container.syncFastingNotifications()
+                    container.syncConsumableNotifications()
                 }
         }
     }

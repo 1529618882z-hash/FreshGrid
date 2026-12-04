@@ -685,6 +685,51 @@ struct FreshGridDomainTests {
         #expect(kept2 != nil && kept2?.folderName == "")
     }
 
+    @Test func consumableCountdownCycleUrgencyReplaceUndoAndPersistence() throws {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 8 * 3600)!
+        let start = cal.date(from: DateComponents(year: 2026, month: 12, day: 1, hour: 9))!
+        let day12 = cal.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 10))!
+        let day15 = cal.date(from: DateComponents(year: 2026, month: 12, day: 15, hour: 10))!
+        let day18 = cal.date(from: DateComponents(year: 2026, month: 12, day: 18, hour: 10))!
+
+        var item = ConsumableCountdown(
+            name: "百洁布海绵",
+            category: .cleaning,
+            cycleDays: 14,
+            lastReplacedAt: start,
+            remindLeadDays: 3
+        )
+        // Due date is 2026-12-15
+        #expect(item.daysRemaining(referenceDate: day12, calendar: cal) == 3)
+        #expect(item.urgency(referenceDate: day12, calendar: cal) == .soon)
+        #expect(item.daysRemaining(referenceDate: day15, calendar: cal) == 0)
+        #expect(item.urgency(referenceDate: day15, calendar: cal) == .urgent)
+        #expect(item.daysRemaining(referenceDate: day18, calendar: cal) == -3)
+        #expect(item.urgency(referenceDate: day18, calendar: cal) == .expired)
+        #expect(item.badgeText(referenceDate: day18, calendar: cal) == "超期 3 天")
+
+        item.markReplaced(at: day18)
+        #expect(item.replacedCount == 1)
+        #expect(item.daysRemaining(referenceDate: day18, calendar: cal) == 14)
+        #expect(item.urgency(referenceDate: day18, calendar: cal) == .fresh)
+
+        let undone = item.undoLastReplace()
+        #expect(undone == true)
+        #expect(item.replacedCount == 0)
+        #expect(item.daysRemaining(referenceDate: day18, calendar: cal) == -3)
+
+        let tmpURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("freshgrid-consumables-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: tmpURL) }
+        let store = ConsumableCountdownStore(fileURL: tmpURL)
+        store.saveAll([item])
+        let reloaded = store.loadAll()
+        #expect(reloaded.count == 1)
+        #expect(reloaded.first?.name == "百洁布海绵")
+        #expect(reloaded.first?.cycleDays == 14)
+    }
+
     // MARK: - Helpers
 
     private func makeSnapshot(name: String, daysLeft: Int, urgency: ExpiryUrgency) -> InventoryItemSnapshot {

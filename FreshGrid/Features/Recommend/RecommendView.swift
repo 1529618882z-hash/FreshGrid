@@ -101,150 +101,196 @@ struct RecommendView: View {
 
     var body: some View {
         NavigationStack {
-            ZStack(alignment: .bottomTrailing) {
-                Color.appCanvas.ignoresSafeArea()
+            attachLifecycle(to: attachDialogs(to: attachSheets(to: rootCanvas)))
+        }
+    }
 
-                ScrollView {
-                    LazyVStack(spacing: 12) {
-                        quickImportBar
-                        foldersSection
-                        filterStrip
-
-                        if let bannerMessage {
-                            HStack(spacing: 8) {
-                                Image(systemName: "checkmark.circle.fill")
-                                    .font(.footnote)
-                                    .foregroundStyle(Color.statusFresh)
-                                Text(bannerMessage)
-                                    .font(.footnote)
-                                    .foregroundStyle(.primary)
-                                Spacer()
-                                Button {
-                                    self.bannerMessage = nil
-                                } label: {
-                                    Image(systemName: "xmark")
-                                        .font(.caption2.weight(.semibold))
-                                        .foregroundStyle(.secondary)
-                                }
-                                .buttonStyle(.plain)
-                            }
-                            .appContentCard(cornerRadius: AppRadius.compactCard, padding: 11)
-                        }
-
-                        if let aiErrorMessage {
-                            aiErrorBanner(aiErrorMessage)
-                        }
-
-                        if !aiResults.isEmpty {
-                            sectionHeaderRow(
-                                title: "AI 推荐结果",
-                                countText: "\(aiResults.count) 道",
-                                trailingActionTitle: "清空"
-                            ) {
-                                aiResults = []
-                            }
-
-                            ForEach(aiResults) { result in
-                                RecipeLibraryCard(
-                                    result: result,
-                                    isUnsavedAIResult: true,
-                                    showFolderBadge: false,
-                                    folders: container.recipeFolders,
-                                    onOpen: { selectedRecipe = result.recipe },
-                                    onToggleFavorite: { saveAIResult(result.recipe, favorite: true) },
-                                    onSaveAI: { saveAIResult(result.recipe, favorite: false) },
-                                    onEdit: {
-                                        editorSeed = RecipeEditorSeed(
-                                            recipe: result.recipe,
-                                            isEditingExisting: false,
-                                            defaultFolderName: activeFolder.customName ?? ""
-                                        )
-                                    },
-                                    onMoveToFolder: { folder in
-                                        var copy = result.recipe
-                                        copy.folderName = folder
-                                        saveAIResult(copy, favorite: false)
-                                    },
-                                    onCreateFolderAndMove: {
-                                        recipePendingMoveToNewFolder = result.recipe
-                                        newFolderDraft = ""
-                                        showNewFolderAlert = true
-                                    },
-                                    onDelete: {
-                                        aiResults.removeAll { $0.id == result.id }
-                                    }
-                                )
-                            }
-                        }
-
-                        if let customFolder = activeFolder.customName {
-                            activeCustomFolderBar(name: customFolder)
-                        } else {
-                            sectionHeaderRow(
-                                title: sectionHeaderTitle,
-                                countText: "\(displayedResults.count) 道"
-                            )
-                        }
-
-                        if displayedResults.isEmpty {
-                            emptyLibraryView
-                        } else {
-                            ForEach(displayedResults) { result in
-                                RecipeLibraryCard(
-                                    result: result,
-                                    isUnsavedAIResult: false,
-                                    showFolderBadge: activeFolder.customName == nil && activeFolder != .unfiled,
-                                    folders: container.recipeFolders,
-                                    onOpen: { selectedRecipe = result.recipe },
-                                    onToggleFavorite: { toggleFavorite(result.recipe) },
-                                    onSaveAI: nil,
-                                    onEdit: {
-                                        editorSeed = RecipeEditorSeed(recipe: result.recipe, isEditingExisting: true)
-                                    },
-                                    onMoveToFolder: { folder in
-                                        moveRecipe(result.recipe, toFolder: folder)
-                                    },
-                                    onCreateFolderAndMove: {
-                                        recipePendingMoveToNewFolder = result.recipe
-                                        newFolderDraft = ""
-                                        showNewFolderAlert = true
-                                    },
-                                    onDelete: {
-                                        recipePendingDelete = result.recipe
-                                    }
-                                )
-                            }
-                        }
-                    }
-                    .padding(.horizontal, AppSpacing.screenHorizontal)
-                    .padding(.top, 8)
-                    .padding(.bottom, 96)
+    private var rootCanvas: some View {
+        ZStack(alignment: .bottomTrailing) {
+            Color.appCanvas.ignoresSafeArea()
+            mainScrollContent
+            floatingAddButton
+                .padding(.trailing, AppSpacing.screenHorizontal)
+                .padding(.bottom, 16)
+        }
+        .navigationTitle("菜谱")
+        .searchable(text: $filterText, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "筛选菜名、食材、文件夹或口味")
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button {
+                    pickRandomRecipe()
+                } label: {
+                    Image(systemName: "dice")
                 }
-
-                floatingAddButton
-                    .padding(.trailing, AppSpacing.screenHorizontal)
-                    .padding(.bottom, 16)
+                .accessibilityLabel("随机抽一道菜")
             }
-            .navigationTitle("菜谱")
-            .searchable(text: $filterText, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "筛选菜名、食材、文件夹或口味")
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button {
-                        pickRandomRecipe()
-                    } label: {
-                        Image(systemName: "dice")
-                    }
-                    .accessibilityLabel("随机抽一道菜")
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    showDecisionSheet = true
+                } label: {
+                    Image(systemName: "line.3.horizontal.decrease.circle")
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        showDecisionSheet = true
-                    } label: {
-                        Image(systemName: "line.3.horizontal.decrease.circle")
-                    }
-                    .accessibilityLabel("按条件筛选与推荐")
-                }
+                .accessibilityLabel("按条件筛选与推荐")
             }
+        }
+    }
+
+    private var mainScrollContent: some View {
+        ScrollView {
+            LazyVStack(spacing: 12) {
+                quickImportBar
+                foldersSection
+                filterStrip
+
+                if let bannerMessage {
+                    bannerCard(bannerMessage)
+                }
+
+                if let aiErrorMessage {
+                    aiErrorBanner(aiErrorMessage)
+                }
+
+                aiResultsContent
+                libraryHeaderContent
+                libraryResultsContent
+            }
+            .padding(.horizontal, AppSpacing.screenHorizontal)
+            .padding(.top, 8)
+            .padding(.bottom, 96)
+        }
+    }
+
+    private func bannerCard(_ message: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "checkmark.circle.fill")
+                .font(.footnote)
+                .foregroundStyle(Color.statusFresh)
+            Text(message)
+                .font(.footnote)
+                .foregroundStyle(.primary)
+            Spacer()
+            Button {
+                self.bannerMessage = nil
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+        }
+        .appContentCard(cornerRadius: AppRadius.compactCard, padding: 11)
+    }
+
+    @ViewBuilder
+    private var aiResultsContent: some View {
+        if !aiResults.isEmpty {
+            sectionHeaderRow(
+                title: "AI 推荐结果",
+                countText: "\(aiResults.count) 道",
+                trailingActionTitle: "清空"
+            ) {
+                aiResults = []
+            }
+
+            ForEach(aiResults) { result in
+                makeAIResultCard(for: result)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var libraryHeaderContent: some View {
+        if let customFolder = activeFolder.customName {
+            activeCustomFolderBar(name: customFolder)
+        } else {
+            sectionHeaderRow(
+                title: sectionHeaderTitle,
+                countText: "\(displayedResults.count) 道"
+            )
+        }
+    }
+
+    @ViewBuilder
+    private var libraryResultsContent: some View {
+        if displayedResults.isEmpty {
+            emptyLibraryView
+        } else {
+            ForEach(displayedResults) { result in
+                makeSavedRecipeCard(for: result)
+            }
+        }
+    }
+
+    private func makeAIResultCard(for result: RecipeMatchResult) -> some View {
+        let recipe = result.recipe
+        let resultId = result.id
+        return RecipeLibraryCard(
+            result: result,
+            isUnsavedAIResult: true,
+            showFolderBadge: false,
+            folders: container.recipeFolders,
+            onOpen: { selectedRecipe = recipe },
+            onToggleFavorite: { saveAIResult(recipe, favorite: true) },
+            onSaveAI: { saveAIResult(recipe, favorite: false) },
+            onEdit: {
+                editorSeed = RecipeEditorSeed(
+                    recipe: recipe,
+                    isEditingExisting: false,
+                    defaultFolderName: activeFolder.customName ?? ""
+                )
+            },
+            onMoveToFolder: { folder in
+                var copy = recipe
+                copy.folderName = folder
+                saveAIResult(copy, favorite: false)
+            },
+            onCreateFolderAndMove: {
+                beginCreateFolder(moving: recipe)
+            },
+            onDelete: {
+                aiResults.removeAll { $0.id == resultId }
+            }
+        )
+    }
+
+    private func makeSavedRecipeCard(for result: RecipeMatchResult) -> some View {
+        let recipe = result.recipe
+        let showBadge = activeFolder.customName == nil && activeFolder != .unfiled
+        return RecipeLibraryCard(
+            result: result,
+            isUnsavedAIResult: false,
+            showFolderBadge: showBadge,
+            folders: container.recipeFolders,
+            onOpen: { selectedRecipe = recipe },
+            onToggleFavorite: { toggleFavorite(recipe) },
+            onSaveAI: nil,
+            onEdit: {
+                editorSeed = RecipeEditorSeed(recipe: recipe, isEditingExisting: true)
+            },
+            onMoveToFolder: { folder in
+                moveRecipe(recipe, toFolder: folder)
+            },
+            onCreateFolderAndMove: {
+                beginCreateFolder(moving: recipe)
+            },
+            onDelete: {
+                recipePendingDelete = recipe
+            }
+        )
+    }
+
+    private func beginCreateFolder(moving recipe: RecipeSnapshot?) {
+        recipePendingMoveToNewFolder = recipe
+        newFolderDraft = ""
+        showNewFolderAlert = true
+    }
+
+    private func attachSheets<Content: View>(to content: Content) -> some View {
+        let batchTokenBinding = Binding<FolderSheetToken?>(
+            get: { batchAssignTargetFolder.map(FolderSheetToken.init(name:)) },
+            set: { if $0 == nil { batchAssignTargetFolder = nil } }
+        )
+        return content
             .sheet(isPresented: $showImportSheet) {
                 RecipeImportSheet { parsedSnapshot in
                     var draft = parsedSnapshot
@@ -283,10 +329,7 @@ struct RecommendView: View {
                     }
                 )
             }
-            .sheet(item: Binding(
-                get: { batchAssignTargetFolder.map(FolderSheetToken.init(name:)) },
-                set: { if $0 == nil { batchAssignTargetFolder = nil } }
-            )) { token in
+            .sheet(item: batchTokenBinding) { token in
                 AssignRecipesToFolderSheet(
                     folderName: token.name,
                     recipes: allRecipes
@@ -294,6 +337,22 @@ struct RecommendView: View {
                     applyBatchFolderAssignment(folderName: token.name, selectedIds: selectedIds)
                 }
             }
+    }
+
+    private func attachDialogs<Content: View>(to content: Content) -> some View {
+        let renamePresented = Binding<Bool>(
+            get: { folderPendingRename != nil },
+            set: { if !$0 { folderPendingRename = nil } }
+        )
+        let deleteFolderPresented = Binding<Bool>(
+            get: { folderPendingDelete != nil },
+            set: { if !$0 { folderPendingDelete = nil } }
+        )
+        let deleteRecipePresented = Binding<Bool>(
+            get: { recipePendingDelete != nil },
+            set: { if !$0 { recipePendingDelete = nil } }
+        )
+        return content
             .alert("自定义菜谱库名称", isPresented: $showRenameLibraryAlert) {
                 TextField("输入名称，如 我的减脂食谱", text: $libraryTitleDraft)
                 Button("保存") {
@@ -306,77 +365,30 @@ struct RecommendView: View {
             }
             .alert("新建菜谱文件夹", isPresented: $showNewFolderAlert) {
                 TextField("如 减脂餐 / 盖浇饭 / 拌面", text: $newFolderDraft)
-                Button("创建") {
-                    if let created = container.addRecipeFolder(newFolderDraft) {
-                        if let pending = recipePendingMoveToNewFolder {
-                            if aiResults.contains(where: { $0.recipe.id == pending.id }) && !allRecipes.contains(where: { $0.id == pending.id }) {
-                                var copy = pending
-                                copy.folderName = created
-                                saveAIResult(copy, favorite: false)
-                            } else {
-                                moveRecipe(pending, toFolder: created)
-                            }
-                        } else {
-                            activeFolder = .custom(created)
-                            recomputeDisplayedResults()
-                            showBanner("已创建文件夹「\(created)」。")
-                        }
-                    }
-                    recipePendingMoveToNewFolder = nil
-                    newFolderDraft = ""
-                }
+                Button("创建", action: commitCreateFolder)
                 Button("取消", role: .cancel) {
                     recipePendingMoveToNewFolder = nil
                     newFolderDraft = ""
                 }
             }
-            .alert("重命名文件夹", isPresented: Binding(
-                get: { folderPendingRename != nil },
-                set: { if !$0 { folderPendingRename = nil } }
-            )) {
+            .alert("重命名文件夹", isPresented: renamePresented) {
                 TextField("输入新文件夹名", text: $renameFolderDraft)
-                Button("保存") {
-                    if let oldName = folderPendingRename,
-                       let updated = container.renameRecipeFolder(from: oldName, to: renameFolderDraft) {
-                        if activeFolder == .custom(oldName) {
-                            activeFolder = .custom(updated)
-                        }
-                        reloadData(force: true)
-                        showBanner("已重命名为「\(updated)」。")
-                    }
-                    folderPendingRename = nil
-                }
+                Button("保存", action: commitRenameFolder)
                 Button("取消", role: .cancel) { folderPendingRename = nil }
             }
             .confirmationDialog(
                 "删除文件夹「\(folderPendingDelete ?? "")」？",
-                isPresented: Binding(
-                    get: { folderPendingDelete != nil },
-                    set: { if !$0 { folderPendingDelete = nil } }
-                ),
+                isPresented: deleteFolderPresented,
                 titleVisibility: .visible
             ) {
-                Button("删除文件夹", role: .destructive) {
-                    if let target = folderPendingDelete {
-                        container.deleteRecipeFolder(target)
-                        if activeFolder == .custom(target) {
-                            activeFolder = .all
-                        }
-                        reloadData(force: true)
-                        showBanner("已删除文件夹「\(target)」，菜谱已移回未分类。")
-                    }
-                    folderPendingDelete = nil
-                }
+                Button("删除文件夹", role: .destructive, action: commitDeleteFolder)
                 Button("取消", role: .cancel) { folderPendingDelete = nil }
             } message: {
                 Text("仅删除文件夹本身，内部菜谱会保留并归入未分类。")
             }
             .confirmationDialog(
                 "确认删除「\(recipePendingDelete?.title ?? "")」？",
-                isPresented: Binding(
-                    get: { recipePendingDelete != nil },
-                    set: { if !$0 { recipePendingDelete = nil } }
-                ),
+                isPresented: deleteRecipePresented,
                 titleVisibility: .visible
             ) {
                 Button("删除菜谱", role: .destructive) {
@@ -389,6 +401,10 @@ struct RecommendView: View {
             } message: {
                 Text("删除后无法恢复。")
             }
+    }
+
+    private func attachLifecycle<Content: View>(to content: Content) -> some View {
+        content
             .navigationDestination(item: $selectedRecipe) { recipe in
                 RecipeDetailView(initialRecipe: recipe, initialServings: defaultServings())
             }
@@ -418,7 +434,52 @@ struct RecommendView: View {
             .onChange(of: container.pendingRandomRecommendTrigger) { _, _ in
                 consumePendingIntentIfNeeded()
             }
+    }
+
+    private func commitCreateFolder() {
+        if let created = container.addRecipeFolder(newFolderDraft) {
+            if let pending = recipePendingMoveToNewFolder {
+                let isUnsavedAI = aiResults.contains(where: { $0.recipe.id == pending.id })
+                    && !allRecipes.contains(where: { $0.id == pending.id })
+                if isUnsavedAI {
+                    var copy = pending
+                    copy.folderName = created
+                    saveAIResult(copy, favorite: false)
+                } else {
+                    moveRecipe(pending, toFolder: created)
+                }
+            } else {
+                activeFolder = .custom(created)
+                recomputeDisplayedResults()
+                showBanner("已创建文件夹「\(created)」。")
+            }
         }
+        recipePendingMoveToNewFolder = nil
+        newFolderDraft = ""
+    }
+
+    private func commitRenameFolder() {
+        if let oldName = folderPendingRename,
+           let updated = container.renameRecipeFolder(from: oldName, to: renameFolderDraft) {
+            if activeFolder == .custom(oldName) {
+                activeFolder = .custom(updated)
+            }
+            reloadData(force: true)
+            showBanner("已重命名为「\(updated)」。")
+        }
+        folderPendingRename = nil
+    }
+
+    private func commitDeleteFolder() {
+        if let target = folderPendingDelete {
+            container.deleteRecipeFolder(target)
+            if activeFolder == .custom(target) {
+                activeFolder = .all
+            }
+            reloadData(force: true)
+            showBanner("已删除文件夹「\(target)」，菜谱已移回未分类。")
+        }
+        folderPendingDelete = nil
     }
 
     private var sectionHeaderTitle: String {
