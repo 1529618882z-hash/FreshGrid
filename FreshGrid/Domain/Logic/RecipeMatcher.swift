@@ -105,9 +105,72 @@ enum RecipeMatcher {
         ["黑胡椒", "白胡椒", "胡椒粉", "胡椒"]
     ]
 
+    /// Precomputed normalized inventory entry to avoid repeated string normalization across recipe lists.
+    struct PreparedInventoryItem: Sendable {
+        let item: InventoryItemSnapshot
+        let rawNormalized: String
+        let core: String
+        let groupMask: UInt64
+    }
+
+    struct PreparedInventory: Sendable {
+        let entries: [PreparedInventoryItem]
+
+        static let empty = PreparedInventory(entries: [])
+    }
+
+    static func prepareInventory(_ availableItems: [InventoryItemSnapshot]) -> PreparedInventory {
+        let entries: [PreparedInventoryItem] = availableItems.compactMap { item in
+            let raw = normalizeLiteral(item.name)
+            let core = canonicalCore(item.name)
+            guard !core.isEmpty else { return nil }
+            return PreparedInventoryItem(
+                item: item,
+                rawNormalized: raw,
+                core: core,
+                groupMask: flexibleGroupMask(for: core)
+            )
+        }
+        return PreparedInventory(entries: entries)
+    }
+
+    private static func stripParentheticals(_ input: String) -> String {
+        guard input.contains("(") || input.contains("（") else { return input }
+        var out = String()
+        out.reserveCapacity(input.count)
+        var depth = 0
+        for ch in input {
+            if ch == "(" || ch == "（" {
+                depth += 1
+            } else if (ch == ")" || ch == "）") && depth > 0 {
+                depth -= 1
+            } else if depth == 0 {
+                out.append(ch)
+            }
+        }
+        return out
+    }
+
+    private static func normalizeLiteral(_ raw: String) -> String {
+        raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .replacingOccurrences(of: " ", with: "")
+    }
+
+    private static func flexibleGroupMask(for core: String) -> UInt64 {
+        var mask: UInt64 = 0
+        let limit = min(flexibleGroups.count, 64)
+        for idx in 0..<limit {
+            let group = flexibleGroups[idx]
+            if group.contains(where: { token in token == core || (token.count >= 2 && core.contains(token)) }) {
+                mask |= (UInt64(1) << UInt64(idx))
+            }
+        }
+        return mask
+    }
+
     static func expandAlternatives(_ raw: String) -> [String] {
-        let cleaned = raw
-            .replacingOccurrences(of: #"[（(][^）)]*[）)]"#, with: "", options: .regularExpression)
+        let cleaned = stripParentheticals(raw)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let parts = cleaned
             .replacingOccurrences(of: "或者", with: "或")
@@ -118,11 +181,7 @@ enum RecipeMatcher {
     }
 
     static func canonicalCore(_ raw: String) -> String {
-        var value = raw
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .lowercased()
-            .replacingOccurrences(of: " ", with: "")
-            .replacingOccurrences(of: #"[（(][^）)]*[）)]"#, with: "", options: .regularExpression)
+        var value = normalizeLiteral(stripParentheticals(raw))
 
         if let direct = exactAliases[value] {
             return direct
@@ -174,8 +233,10 @@ enum RecipeMatcher {
         randomSeed: UInt64? = nil
     ) -> [RecipeMatchResult] {
         let availableItems = inventory.filter(\.isAvailableForCooking)
+        let prepared = prepareInventory(availableItems)
 
         var candidates: [RecipeMatchResult] = []
+        candidates.reserveCapacity(recipes.count)
         for recipe in recipes {
             let missingCookware = recipe.requiredCookwareCodes.filter { !ownedCookwareCodes.contains($0) }
             if filter.restrictToOwnedCookware && !ownedCookwareCodes.isEmpty && !missingCookware.isEmpty {
@@ -213,7 +274,7 @@ enum RecipeMatcher {
                 continue
             }
 
-            candidates.append(evaluate(recipe: recipe, availableItems: availableItems, missingCookware: missingCookware))
+            candidates.append(evaluate(recipe: recipe, prepared: prepared, missingCookware: missingCookware))
         }
 
         if filter.strategy == .randomNoInventory {
@@ -242,6 +303,14 @@ enum RecipeMatcher {
         availableItems: [InventoryItemSnapshot],
         missingCookware: [String] = []
     ) -> RecipeMatchResult {
+        evaluate(recipe: recipe, prepared: prepareInventory(availableItems), missingCookware: missingCookware)
+    }
+
+    static func evaluate(
+        recipe: RecipeSnapshot,
+        prepared: PreparedInventory,
+        missingCookware: [String] = []
+    ) -> RecipeMatchResult {
         let requiredMains = recipe.ingredients.filter { !$0.isPantrySeasoning && !$0.isOptional }
         var matched: [String] = []
         var expiringMatched: [String] = []
@@ -250,7 +319,7 @@ enum RecipeMatcher {
         var urgencyBoost = 0.0
 
         for ingredient in requiredMains {
-            if let hit = bestMatch(for: ingredient.name, in: availableItems) {
+            if let hit = bestMatch(for: ingredient.name, in: prepared) {
                 matched.append(ingredient.name)
                 weightedMatched += hit.isFlexible ? 0.9 : 1.0
                 if hit.item.urgency == .urgent {
@@ -392,34 +461,46 @@ enum RecipeMatcher {
         for ingredientName: String,
         in items: [InventoryItemSnapshot]
     ) -> InventoryMatchHit? {
+        guard !items.isEmpty else { return nil }
+        return bestMatch(for: ingredientName, in: prepareInventory(items))
+    }
+
+    static func bestMatch(
+        for ingredientName: String,
+        in prepared: PreparedInventory
+    ) -> InventoryMatchHit? {
+        guard !prepared.entries.isEmpty else { return nil }
         let alternatives = expandAlternatives(ingredientName)
         guard !alternatives.isEmpty else { return nil }
 
-        var scored: [(item: InventoryItemSnapshot, tier: Int, isFlexible: Bool)] = []
+        let preparedAlts: [(raw: String, core: String, mask: UInt64)] = alternatives.compactMap { alt in
+            let core = canonicalCore(alt)
+            guard !core.isEmpty else { return nil }
+            return (normalizeLiteral(alt), core, flexibleGroupMask(for: core))
+        }
+        guard !preparedAlts.isEmpty else { return nil }
 
-        for item in items {
-            let rawItem = item.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().replacingOccurrences(of: " ", with: "")
-            let itemCore = canonicalCore(item.name)
-            guard !itemCore.isEmpty else { continue }
+        let hasMultipleAlts = alternatives.count > 1
+        var best: (item: InventoryItemSnapshot, tier: Int, isFlexible: Bool)? = nil
 
+        for entry in prepared.entries {
             var bestTierForItem: Int? = nil
             var flexible = false
 
-            for alt in alternatives {
-                let rawAlt = alt.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().replacingOccurrences(of: " ", with: "")
-                let altCore = canonicalCore(alt)
-                guard !altCore.isEmpty else { continue }
-
-                if rawItem == rawAlt || itemCore == altCore {
-                    let needsLabel = (rawItem != rawAlt) && (exactAliases[rawAlt] != itemCore) && (exactAliases[rawItem] != altCore) && alternatives.count > 1
+            for alt in preparedAlts {
+                if entry.rawNormalized == alt.raw || entry.core == alt.core {
+                    let needsLabel = (entry.rawNormalized != alt.raw)
+                        && (exactAliases[alt.raw] != entry.core)
+                        && (exactAliases[entry.rawNormalized] != alt.core)
+                        && hasMultipleAlts
                     bestTierForItem = 0
                     flexible = needsLabel
                     break
                 }
 
                 // Substring containment on canonical cores (avoid 1-char accidental hits like "肉" / "菜" / "油")
-                let minLen = min(itemCore.count, altCore.count)
-                if minLen >= 2 && (itemCore.contains(altCore) || altCore.contains(itemCore)) {
+                let minLen = min(entry.core.count, alt.core.count)
+                if minLen >= 2 && (entry.core.contains(alt.core) || alt.core.contains(entry.core)) {
                     if bestTierForItem == nil || 1 < bestTierForItem! {
                         bestTierForItem = 1
                         flexible = true
@@ -427,8 +508,8 @@ enum RecipeMatcher {
                     continue
                 }
 
-                // Equivalence group match
-                if sharesFlexibleGroup(altCore, itemCore) {
+                // O(1) bitmask equivalence group match
+                if (alt.mask & entry.groupMask) != 0 {
                     if bestTierForItem == nil || 2 < bestTierForItem! {
                         bestTierForItem = 2
                         flexible = true
@@ -436,27 +517,25 @@ enum RecipeMatcher {
                 }
             }
 
-            if let tier = bestTierForItem {
-                scored.append((item, tier, flexible))
+            guard let tier = bestTierForItem else { continue }
+            if let current = best {
+                let isBetter: Bool
+                if tier != current.tier {
+                    isBetter = tier < current.tier
+                } else if entry.item.urgency != current.item.urgency {
+                    isBetter = entry.item.urgency < current.item.urgency
+                } else {
+                    isBetter = (entry.item.expiryAt ?? .distantFuture) < (current.item.expiryAt ?? .distantFuture)
+                }
+                if isBetter {
+                    best = (entry.item, tier, flexible)
+                }
+            } else {
+                best = (entry.item, tier, flexible)
             }
         }
 
-        // Prefer tighter match tier first, then soonest expiry (consume oldest batch first)
-        return scored.sorted { lhs, rhs in
-            if lhs.tier != rhs.tier { return lhs.tier < rhs.tier }
-            if lhs.item.urgency != rhs.item.urgency { return lhs.item.urgency < rhs.item.urgency }
-            return (lhs.item.expiryAt ?? .distantFuture) < (rhs.item.expiryAt ?? .distantFuture)
-        }.first.map { InventoryMatchHit(item: $0.item, isFlexible: $0.isFlexible) }
-    }
-
-    private static func sharesFlexibleGroup(_ a: String, _ b: String) -> Bool {
-        for group in flexibleGroups {
-            let hasA = group.contains(where: { token in token == a || (token.count >= 2 && a.contains(token)) })
-            if !hasA { continue }
-            let hasB = group.contains(where: { token in token == b || (token.count >= 2 && b.contains(token)) })
-            if hasB { return true }
-        }
-        return false
+        return best.map { InventoryMatchHit(item: $0.item, isFlexible: $0.isFlexible) }
     }
 
     static func convertAmount(

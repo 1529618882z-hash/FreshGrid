@@ -23,6 +23,7 @@ final class Recipe {
     var coverFileName: String? = nil
     var isFavorite: Bool = false
     var cookedCount: Int = 0
+    var folderName: String = ""
     var createdAt: Date = Date()
     var updatedAt: Date = Date()
 
@@ -44,6 +45,7 @@ final class Recipe {
         coverFileName: String? = nil,
         isFavorite: Bool = false,
         cookedCount: Int = 0,
+        folderName: String = "",
         createdAt: Date = Date(),
         updatedAt: Date = Date()
     ) {
@@ -71,6 +73,7 @@ final class Recipe {
         self.coverFileName = coverFileName
         self.isFavorite = isFavorite
         self.cookedCount = cookedCount
+        self.folderName = folderName.trimmingCharacters(in: .whitespacesAndNewlines)
         self.createdAt = createdAt
         self.updatedAt = updatedAt
     }
@@ -151,7 +154,8 @@ final class Recipe {
             perServingNutrition: perServingNutrition,
             isFavorite: isFavorite,
             cookedCount: cookedCount,
-            matchReason: matchReason
+            matchReason: matchReason,
+            folderName: folderName
         )
     }
 }

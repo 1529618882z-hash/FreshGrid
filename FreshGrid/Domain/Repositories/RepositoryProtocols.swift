@@ -42,6 +42,9 @@ protocol RecipeRepositoryProtocol {
     func upsertRecipe(_ snapshot: RecipeSnapshot) throws -> Recipe
     func deleteRecipe(id: UUID) throws
     func toggleFavorite(id: UUID) throws
+    func updateFolder(recipeId: UUID, folderName: String) throws
+    func renameFolder(from oldName: String, to newName: String) throws
+    func clearFolder(named folderName: String) throws
     func incrementCookedCount(id: UUID) throws
     func searchRecipes(query: String) throws -> [Recipe]
 }

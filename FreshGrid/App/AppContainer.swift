@@ -18,6 +18,7 @@ final class AppContainer {
     let aiConfigStore: AIConfigurationStore
     let aiService: any AIServiceProtocol
     let barcodeConfigStore: BarcodeSourceConfigStore
+    let recipeFolderStore: RecipeFolderStore
     let barcodeLookup: OpenFoodFactsService
     let openFoodFacts: any OpenFoodFactsServiceProtocol
     let cutoutService: any CutoutServiceProtocol
@@ -31,12 +32,18 @@ final class AppContainer {
     var dataRevision: Int = 0
     var aiConfigRevision: Int = 0
     var barcodeConfigRevision: Int = 0
+    var recipeLibraryTitle: String
+    var recipeFolders: [String]
+
+    @ObservationIgnored private var cachedAIConfig: AIConfiguration
+    @ObservationIgnored private var cachedBarcodeConfig: BarcodeSourceConfig
 
     init(
         modelContainer: ModelContainer,
         aiConfigStore: AIConfigurationStore = AIConfigurationStore(),
         aiService: (any AIServiceProtocol)? = nil,
         barcodeConfigStore: BarcodeSourceConfigStore = BarcodeSourceConfigStore(),
+        recipeFolderStore: RecipeFolderStore = RecipeFolderStore(),
         openFoodFacts: (any OpenFoodFactsServiceProtocol)? = nil,
         cutoutService: any CutoutServiceProtocol = VisionCutoutService(),
         mediaStore: MediaFileStore = .shared,
@@ -52,8 +59,13 @@ final class AppContainer {
         self.settings = SwiftDataSettingsRepository(context: context)
 
         self.aiConfigStore = aiConfigStore
+        self.cachedAIConfig = aiConfigStore.load()
         self.aiService = aiService ?? OpenAICompatibleAIService(configStore: aiConfigStore)
         self.barcodeConfigStore = barcodeConfigStore
+        self.cachedBarcodeConfig = barcodeConfigStore.load()
+        self.recipeFolderStore = recipeFolderStore
+        self.recipeLibraryTitle = recipeFolderStore.loadLibraryTitle()
+        self.recipeFolders = recipeFolderStore.loadFolders()
         let multiSource = OpenFoodFactsService(configStore: barcodeConfigStore)
         self.barcodeLookup = multiSource
         self.openFoodFacts = openFoodFacts ?? multiSource
@@ -72,27 +84,65 @@ final class AppContainer {
 
     func currentAIConfiguration() -> AIConfiguration {
         _ = aiConfigRevision
-        return aiConfigStore.load()
+        return cachedAIConfig
     }
 
     func saveAIConfiguration(_ config: AIConfiguration) throws {
         try aiConfigStore.save(config)
+        cachedAIConfig = aiConfigStore.load()
         aiConfigRevision &+= 1
     }
 
     func clearAPIKey() throws {
         try aiConfigStore.clearAPIKey()
+        cachedAIConfig = aiConfigStore.load()
         aiConfigRevision &+= 1
     }
 
     func currentBarcodeConfig() -> BarcodeSourceConfig {
         _ = barcodeConfigRevision
-        return barcodeConfigStore.load()
+        return cachedBarcodeConfig
     }
 
     func saveBarcodeConfig(_ config: BarcodeSourceConfig) throws {
         try barcodeConfigStore.save(config)
+        cachedBarcodeConfig = barcodeConfigStore.load()
         barcodeConfigRevision &+= 1
+    }
+
+    func updateRecipeLibraryTitle(_ rawTitle: String) {
+        recipeLibraryTitle = recipeFolderStore.saveLibraryTitle(rawTitle)
+    }
+
+    func syncRecipeFolders(with recipes: [RecipeSnapshot]) {
+        let merged = recipeFolderStore.mergedFolders(with: recipes)
+        if merged != recipeFolders {
+            recipeFolders = merged
+        }
+    }
+
+    @discardableResult
+    func addRecipeFolder(_ rawName: String) -> String? {
+        let cleaned = String(rawName.trimmingCharacters(in: .whitespacesAndNewlines).prefix(20))
+        guard !cleaned.isEmpty else { return nil }
+        recipeFolders = recipeFolderStore.addFolder(cleaned)
+        return cleaned
+    }
+
+    @discardableResult
+    func renameRecipeFolder(from oldName: String, to newRawName: String) -> String? {
+        let outcome = recipeFolderStore.renameFolder(from: oldName, to: newRawName)
+        guard let resolved = outcome.resolvedName else { return nil }
+        try? recipe.renameFolder(from: oldName, to: resolved)
+        recipeFolders = outcome.folders
+        notifyDataChanged()
+        return resolved
+    }
+
+    func deleteRecipeFolder(_ name: String) {
+        try? recipe.clearFolder(named: name)
+        recipeFolders = recipeFolderStore.deleteFolder(name)
+        notifyDataChanged()
     }
 
     func syncExpiryNotifications() {

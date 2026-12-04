@@ -4,6 +4,7 @@ struct RecipeEditorSeed: Identifiable {
     let id = UUID()
     var recipe: RecipeSnapshot?
     var isEditingExisting: Bool
+    var defaultFolderName: String = ""
 }
 
 struct RecipeEditorSheet: View {
@@ -23,6 +24,9 @@ struct RecipeEditorSheet: View {
     @State private var includesInstantFood: Bool = false
     @State private var isFavorite: Bool = false
     @State private var cookedCount: Int = 0
+    @State private var folderName: String = ""
+    @State private var showNewFolderAlert = false
+    @State private var newFolderDraft: String = ""
 
     @State private var selectedFlavors: Set<String> = ["咸鲜"]
     @State private var selectedGoals: Set<String> = ["均衡"]
@@ -168,6 +172,16 @@ struct RecipeEditorSheet: View {
             } message: {
                 Text(aiErrorMessage ?? "")
             }
+            .alert("新建菜谱文件夹", isPresented: $showNewFolderAlert) {
+                TextField("如 减脂餐 / 盖浇饭 / 拌面", text: $newFolderDraft)
+                Button("创建") {
+                    if let created = container.addRecipeFolder(newFolderDraft) {
+                        folderName = created
+                    }
+                    newFolderDraft = ""
+                }
+                Button("取消", role: .cancel) { newFolderDraft = "" }
+            }
             .onAppear(perform: loadInitial)
         }
     }
@@ -217,6 +231,53 @@ struct RecipeEditorSheet: View {
         Section("基本信息") {
             TextField("菜谱名称，如 过油肉拌面 SOP", text: $title)
             TextField("一句话亮点（选填）", text: $summary)
+            HStack {
+                Text("所属文件夹")
+                Spacer()
+                Menu {
+                    Button {
+                        folderName = ""
+                    } label: {
+                        if folderName.isEmpty {
+                            Label("未分类", systemImage: "checkmark")
+                        } else {
+                            Text("未分类")
+                        }
+                    }
+                    if !container.recipeFolders.isEmpty {
+                        Divider()
+                        ForEach(container.recipeFolders, id: \.self) { folder in
+                            Button {
+                                folderName = folder
+                            } label: {
+                                if folderName == folder {
+                                    Label(folder, systemImage: "checkmark")
+                                } else {
+                                    Text(folder)
+                                }
+                            }
+                        }
+                    }
+                    Divider()
+                    Button {
+                        newFolderDraft = ""
+                        showNewFolderAlert = true
+                    } label: {
+                        Label("新建文件夹...", systemImage: "folder.badge.plus")
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: folderName.isEmpty ? "folder" : "folder.fill")
+                            .font(.caption)
+                        Text(folderName.isEmpty ? "未分类" : folderName)
+                            .lineLimit(1)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.caption2)
+                    }
+                    .font(.subheadline)
+                    .foregroundStyle(folderName.isEmpty ? Color.secondary : Color.appAccent)
+                }
+            }
             Stepper(value: $baseServings, in: 1...8) {
                 HStack {
                     Text("基准份量")
@@ -584,7 +645,11 @@ struct RecipeEditorSheet: View {
         didLoad = true
         if let rec = seed.recipe {
             applySnapshot(rec)
+            if folderName.isEmpty && !seed.defaultFolderName.isEmpty {
+                folderName = seed.defaultFolderName
+            }
         } else {
+            folderName = seed.defaultFolderName
             ingredients = [
                 RecipeIngredient(name: "", amount: 100, unit: "g", group: "主料")
             ]
@@ -604,6 +669,7 @@ struct RecipeEditorSheet: View {
         includesInstantFood = rec.includesInstantFood
         isFavorite = rec.isFavorite
         cookedCount = rec.cookedCount
+        folderName = rec.folderName
         selectedFlavors = Set(rec.flavorTags)
         selectedGoals = Set(rec.goalTags)
         selectedCookware = Set(rec.requiredCookwareCodes)
@@ -665,7 +731,8 @@ struct RecipeEditorSheet: View {
             ),
             isFavorite: isFavorite,
             cookedCount: cookedCount,
-            matchReason: nil
+            matchReason: nil,
+            folderName: folderName.trimmingCharacters(in: .whitespacesAndNewlines)
         )
     }
 

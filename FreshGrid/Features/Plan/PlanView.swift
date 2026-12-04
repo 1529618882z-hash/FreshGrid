@@ -79,9 +79,10 @@ struct PlanView: View {
                             allSkippedBanner
                         }
 
+                        let currentBudgets = slotBudgets
                         VStack(spacing: 10) {
                             ForEach(entries, id: \.id) { entry in
-                                let budget = slotBudgets.first(where: { $0.slot == entry.slot })
+                                let budget = currentBudgets.first(where: { $0.slot == entry.slot })
                                 MealSlotCard(
                                     entry: entry,
                                     budget: budget,

@@ -434,7 +434,8 @@ final class SwiftDataRecipeRepository: RecipeRepositoryProtocol {
             qualityStandards: snapshot.qualityStandards,
             perServingNutrition: snapshot.perServingNutrition,
             isFavorite: favorite,
-            cookedCount: snapshot.cookedCount
+            cookedCount: snapshot.cookedCount,
+            folderName: snapshot.folderName
         )
         context.insert(recipe)
         try context.save()
@@ -460,6 +461,7 @@ final class SwiftDataRecipeRepository: RecipeRepositoryProtocol {
             existing.perServingCarbsG = max(0, snapshot.perServingNutrition.carbsG)
             existing.perServingFatG = max(0, snapshot.perServingNutrition.fatG)
             existing.isFavorite = snapshot.isFavorite
+            existing.folderName = snapshot.folderName.trimmingCharacters(in: .whitespacesAndNewlines)
             existing.updatedAt = Date()
             try context.save()
             return existing
@@ -480,6 +482,46 @@ final class SwiftDataRecipeRepository: RecipeRepositoryProtocol {
         try context.save()
     }
 
+    func updateFolder(recipeId: UUID, folderName: String) throws {
+        guard let recipe = try fetchRecipe(id: recipeId) else { return }
+        recipe.folderName = folderName.trimmingCharacters(in: .whitespacesAndNewlines)
+        recipe.updatedAt = Date()
+        try context.save()
+    }
+
+    func renameFolder(from oldName: String, to newName: String) throws {
+        let cleaned = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !oldName.isEmpty, !cleaned.isEmpty, oldName != cleaned else { return }
+        let descriptor = FetchDescriptor<Recipe>(
+            predicate: #Predicate { $0.folderName == oldName }
+        )
+        let matches = try context.fetch(descriptor)
+        let now = Date()
+        for recipe in matches {
+            recipe.folderName = cleaned
+            recipe.updatedAt = now
+        }
+        if !matches.isEmpty {
+            try context.save()
+        }
+    }
+
+    func clearFolder(named folderName: String) throws {
+        guard !folderName.isEmpty else { return }
+        let descriptor = FetchDescriptor<Recipe>(
+            predicate: #Predicate { $0.folderName == folderName }
+        )
+        let matches = try context.fetch(descriptor)
+        let now = Date()
+        for recipe in matches {
+            recipe.folderName = ""
+            recipe.updatedAt = now
+        }
+        if !matches.isEmpty {
+            try context.save()
+        }
+    }
+
     func incrementCookedCount(id: UUID) throws {
         guard let recipe = try fetchRecipe(id: id) else { return }
         recipe.cookedCount += 1
@@ -494,6 +536,7 @@ final class SwiftDataRecipeRepository: RecipeRepositoryProtocol {
         return recipes.filter { recipe in
             recipe.title.lowercased().contains(trimmed)
                 || recipe.summary.lowercased().contains(trimmed)
+                || recipe.folderName.lowercased().contains(trimmed)
                 || recipe.flavorTags.contains(where: { $0.lowercased().contains(trimmed) })
                 || recipe.goalTags.contains(where: { $0.lowercased().contains(trimmed) })
                 || recipe.ingredients.contains(where: { $0.name.lowercased().contains(trimmed) })

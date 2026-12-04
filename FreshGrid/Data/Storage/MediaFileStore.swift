@@ -1,19 +1,65 @@
 import Foundation
 import UIKit
 
+/// Thread-safe wrapper around NSCache for decoded ingredient cover images.
+private final class DecodedImageCache: @unchecked Sendable {
+    private let cache: NSCache<NSString, UIImage>
+
+    init(countLimit: Int = 120, totalCostLimitBytes: Int = 48 * 1024 * 1024) {
+        let storage = NSCache<NSString, UIImage>()
+        storage.countLimit = countLimit
+        storage.totalCostLimit = totalCostLimitBytes
+        self.cache = storage
+    }
+
+    func image(forKey key: String) -> UIImage? {
+        cache.object(forKey: key as NSString)
+    }
+
+    func setImage(_ image: UIImage, forKey key: String) {
+        let cost: Int
+        if let cg = image.cgImage {
+            cost = cg.bytesPerRow * cg.height
+        } else {
+            cost = Int(image.size.width * image.size.height * image.scale * image.scale * 4)
+        }
+        cache.setObject(image, forKey: key as NSString, cost: max(1, cost))
+    }
+
+    func removeImage(forKey key: String) {
+        cache.removeObject(forKey: key as NSString)
+    }
+}
+
 struct MediaFileStore: Sendable {
     static let shared = MediaFileStore()
 
-    private let subdirectoryName = "Media"
+    private static let memoryCache = DecodedImageCache()
+    private static let resolvedMediaDirectory: URL? = {
+        guard let base = try? FileManager.default.url(
+            for: .applicationSupportDirectory,
+            in: .userDomainMask,
+            appropriateFor: nil,
+            create: true
+        ) else { return nil }
+        let dir = base.appendingPathComponent("Media", isDirectory: true)
+        if !FileManager.default.fileExists(atPath: dir.path) {
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        return dir
+    }()
 
     private func mediaDirectoryURL() throws -> URL {
+        if let cached = Self.resolvedMediaDirectory {
+            return cached
+        }
         let base = try FileManager.default.url(
             for: .applicationSupportDirectory,
             in: .userDomainMask,
             appropriateFor: nil,
             create: true
         )
-        let dir = base.appendingPathComponent(subdirectoryName, isDirectory: true)
+        let dir = base.appendingPathComponent("Media", isDirectory: true)
         if !FileManager.default.fileExists(atPath: dir.path) {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         }
@@ -25,6 +71,9 @@ struct MediaFileStore: Sendable {
         let fileName = "\(UUID().uuidString).\(safeExt)"
         let url = try mediaDirectoryURL().appendingPathComponent(fileName)
         try data.write(to: url, options: [.atomic])
+        if let decoded = UIImage(data: data) {
+            Self.memoryCache.setImage(decoded, forKey: fileName)
+        }
         return fileName
     }
 
@@ -44,12 +93,22 @@ struct MediaFileStore: Sendable {
     }
 
     func loadUIImage(named fileName: String?) -> UIImage? {
-        guard let data = loadData(named: fileName) else { return nil }
-        return UIImage(data: data)
+        guard let fileName, !fileName.isEmpty else { return nil }
+        if let cached = Self.memoryCache.image(forKey: fileName) {
+            return cached
+        }
+        guard let data = loadData(named: fileName),
+              let image = UIImage(data: data) else {
+            return nil
+        }
+        let ready = image.preparingForDisplay() ?? image
+        Self.memoryCache.setImage(ready, forKey: fileName)
+        return ready
     }
 
     func deleteFile(named fileName: String?) {
         guard let fileName, !fileName.isEmpty else { return }
+        Self.memoryCache.removeImage(forKey: fileName)
         guard let dir = try? mediaDirectoryURL() else { return }
         let url = dir.appendingPathComponent(fileName)
         try? FileManager.default.removeItem(at: url)

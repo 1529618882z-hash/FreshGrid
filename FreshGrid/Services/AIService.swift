@@ -270,36 +270,11 @@ struct OpenAICompatibleAIService: AIServiceProtocol {
         let config = try requireConfig()
         let systemPrompt = """
         你是家庭厨房与减脂配餐专家，擅长一人食、电饭煲一锅出、电蒸锅快手菜以及生鲜搭配速食简餐。
-        请严格根据用户提供的厨具、筛选条件与可选库存，生成恰好 3 道可量化、步骤清晰的中文食谱。
+        请严格根据用户提供的厨具、筛选条件与可选库存，生成恰好 3 道可量化、步骤精炼的中文食谱（每道 3-6 步，文字简洁不冗长）。
         若用户提供了已拥有厨具列表且开启限制，绝对不要推荐需要未拥有厨具的菜品。
         requiredCookwareCodes 仅使用以下标准代码：rice_cooker, steamer, wok, nonstick_pan, soup_pot, air_fryer, microwave, oven, induction, blender, health_pot, no_cook。
-        严格只输出 JSON：
-        {
-          "recipes": [
-            {
-              "title": "菜名",
-              "summary": "一句简短亮点",
-              "baseServings": 整数,
-              "prepMinutes": 整数,
-              "flavorTags": ["清淡|咸鲜|酸辣|重口"],
-              "goalTags": ["减脂|均衡|放纵"],
-              "includesInstantFood": true或false,
-              "requiredCookwareCodes": ["rice_cooker"],
-              "matchReason": "推荐理由，说明消耗了哪些临期食材或适配目标",
-              "ingredients": [
-                {"name": "食材名", "amount": 数值, "unit": "g|ml|个|袋", "group": "主料|配菜辅料|肉类腌料|酱汁料汁|炒制调料|炒制用油|出锅点缀", "note": "可选数量/区间备注如4根或150-180g", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 数值}
-              ],
-              "steps": [
-                {"index": 1, "phase": "备菜切配|腌制上浆|调制料汁|焯水煮面|炒制|收汁出锅", "instruction": "步骤描述", "timerSeconds": 秒数或null}
-              ],
-              "qualityStandards": {"color": "色泽标准", "texture": "口感标准", "taste": "味道标准", "state": "状态标准"},
-              "perServingKcal": 数值,
-              "perServingProteinG": 数值,
-              "perServingCarbsG": 数值,
-              "perServingFatG": 数值
-            }
-          ]
-        }
+        严禁输出 Markdown 代码块、解释文字或思考标签，严格只输出紧凑合法的 JSON 对象（所有数值字段均为纯数字，不要带引号或单位）：
+        {"recipes":[{"title":"菜名","summary":"一句简短亮点","baseServings":1,"prepMinutes":15,"flavorTags":["咸鲜"],"goalTags":["均衡"],"includesInstantFood":false,"requiredCookwareCodes":["wok"],"matchReason":"推荐理由","ingredients":[{"name":"食材名","amount":150,"unit":"g","group":"主料|配菜辅料|肉类腌料|酱汁料汁|炒制调料|炒制用油|出锅点缀","note":null,"isOptional":false,"isPantrySeasoning":false,"estimatedKcal":180}],"steps":[{"index":1,"phase":"备菜切配|腌制上浆|调制料汁|焯水煮面|炒制|收汁出锅","instruction":"精炼步骤描述","timerSeconds":180}],"qualityStandards":{"color":"色泽","texture":"口感","taste":"味道","state":"状态"},"perServingKcal":420,"perServingProteinG":32,"perServingCarbsG":40,"perServingFatG":14}]}
         """
 
         var lines: [String] = []
@@ -336,33 +311,32 @@ struct OpenAICompatibleAIService: AIServiceProtocol {
             }
         }
 
-        let raw = try await sendChatRequest(
+        let envelope = try await sendChatRequestEnvelope(
             config: config,
             model: config.textModel,
             systemPrompt: systemPrompt,
             userText: lines.joined(separator: "\n"),
             imagesJPEGData: [],
-            temperature: 0.7,
-            maxTokens: 2400
+            temperature: 0.45,
+            maxTokens: 4096
         )
 
-        let payload = try decodeJSON(RawRecipeRecommendResponse.self, from: raw)
-        return payload.recipes.map { $0.toSnapshot() }
+        return try decodeRecommendedRecipes(from: envelope.content, finishReason: envelope.finishReason)
     }
 
     func parseRecipeText(_ rawText: String) async throws -> RecipeSnapshot {
         let config = try requireConfig()
         let systemPrompt = Self.sopSystemPrompt(modeInstruction: "无论用户输入的是口语语音转写、松散菜谱文案，还是已有 SOP 模板，都请统一整理并量化为标准 SOP JSON 格式。")
-        let raw = try await sendChatRequest(
+        let envelope = try await sendChatRequestEnvelope(
             config: config,
             model: config.textModel,
             systemPrompt: systemPrompt,
             userText: rawText,
             imagesJPEGData: [],
             temperature: 0.15,
-            maxTokens: 2600
+            maxTokens: 4096
         )
-        let decoded = try decodeJSON(RawGeneratedRecipe.self, from: raw)
+        let decoded = try decodeJSON(RawGeneratedRecipe.self, from: envelope.content, finishReason: envelope.finishReason)
         var snapshot = decoded.toSnapshot()
         snapshot.source = .importedText
         return snapshot
@@ -373,22 +347,23 @@ struct OpenAICompatibleAIService: AIServiceProtocol {
         let systemPrompt = Self.sopSystemPrompt(modeInstruction: "请对下面这道已有菜谱做完整 SOP 规范化优化：精确拆分并命名每条食材的语义分组（区分主料、配菜辅料、肉类腌料、酱汁料汁、炒制调料、炒制用油、煮制底料、出锅点缀等），精确为每一步分配清晰阶段名（绝不留空），修正每条食材的 isPantrySeasoning 与 isOptional 标记，补全缺失的每条食材 estimatedKcal 与单份三大营养素，补全步骤计时 timerSeconds 与成品标准。保留原菜品的核心食材与风味，不随意增删主料。")
 
         let currentSOP = LocalRecipeTextParser.formatAsSOP(recipe, servings: recipe.baseServings)
-        let raw = try await sendChatRequest(
+        let envelope = try await sendChatRequestEnvelope(
             config: config,
             model: config.textModel,
             systemPrompt: systemPrompt,
             userText: currentSOP,
             imagesJPEGData: [],
             temperature: 0.15,
-            maxTokens: 2600
+            maxTokens: 4096
         )
-        let decoded = try decodeJSON(RawGeneratedRecipe.self, from: raw)
+        let decoded = try decodeJSON(RawGeneratedRecipe.self, from: envelope.content, finishReason: envelope.finishReason)
         var optimized = decoded.toSnapshot()
-        // Preserve original identity & user metadata
+        // Preserve original identity, folder assignment & user metadata
         optimized.id = recipe.id
         optimized.source = recipe.source
         optimized.isFavorite = recipe.isFavorite
         optimized.cookedCount = recipe.cookedCount
+        optimized.folderName = recipe.folderName
         return optimized
     }
 
@@ -423,19 +398,27 @@ struct OpenAICompatibleAIService: AIServiceProtocol {
         }.joined(separator: "\n")
 
         let userText = "菜名：\(title.isEmpty ? "未命名菜谱" : title)\n总份数：\(max(1, servings)) 份\n食材明细：\n\(lines)"
-        let raw = try await sendChatRequest(
+        let envelope = try await sendChatRequestEnvelope(
             config: config,
             model: config.textModel,
             systemPrompt: systemPrompt,
             userText: userText,
             imagesJPEGData: [],
             temperature: 0.1,
-            maxTokens: 1200
+            maxTokens: 2048
         )
 
         struct RawNutriItem: Decodable {
             let index: Int
             let estimatedKcal: Double?
+
+            enum CodingKeys: String, CodingKey { case index, estimatedKcal }
+
+            init(from decoder: Decoder) throws {
+                let c = try decoder.container(keyedBy: CodingKeys.self)
+                self.index = c.decodeFlexibleInt(forKey: .index) ?? -1
+                self.estimatedKcal = c.decodeFlexibleDouble(forKey: .estimatedKcal)
+            }
         }
         struct RawRecipeNutriResponse: Decodable {
             let items: [RawNutriItem]?
@@ -443,9 +426,22 @@ struct OpenAICompatibleAIService: AIServiceProtocol {
             let perServingProteinG: Double?
             let perServingCarbsG: Double?
             let perServingFatG: Double?
+
+            enum CodingKeys: String, CodingKey {
+                case items, perServingKcal, perServingProteinG, perServingCarbsG, perServingFatG
+            }
+
+            init(from decoder: Decoder) throws {
+                let c = try decoder.container(keyedBy: CodingKeys.self)
+                self.items = try? c.decodeIfPresent([RawNutriItem].self, forKey: .items)
+                self.perServingKcal = c.decodeFlexibleDouble(forKey: .perServingKcal)
+                self.perServingProteinG = c.decodeFlexibleDouble(forKey: .perServingProteinG)
+                self.perServingCarbsG = c.decodeFlexibleDouble(forKey: .perServingCarbsG)
+                self.perServingFatG = c.decodeFlexibleDouble(forKey: .perServingFatG)
+            }
         }
 
-        let decoded = try decodeJSON(RawRecipeNutriResponse.self, from: raw)
+        let decoded = try decodeJSON(RawRecipeNutriResponse.self, from: envelope.content, finishReason: envelope.finishReason)
         var updated = ingredients
         for entry in (decoded.items ?? []) {
             if entry.index >= 0 && entry.index < updated.count, let kcal = entry.estimatedKcal {
@@ -523,6 +519,26 @@ struct OpenAICompatibleAIService: AIServiceProtocol {
         temperature: Double,
         maxTokens: Int
     ) async throws -> String {
+        try await sendChatRequestEnvelope(
+            config: config,
+            model: model,
+            systemPrompt: systemPrompt,
+            userText: userText,
+            imagesJPEGData: imagesJPEGData,
+            temperature: temperature,
+            maxTokens: maxTokens
+        ).content
+    }
+
+    private func sendChatRequestEnvelope(
+        config: AIConfiguration,
+        model: String,
+        systemPrompt: String,
+        userText: String,
+        imagesJPEGData: [Data],
+        temperature: Double,
+        maxTokens: Int
+    ) async throws -> (content: String, finishReason: String?) {
         guard let url = config.chatCompletionsURL() else {
             throw AIServiceError.invalidEndpoint
         }
@@ -584,30 +600,86 @@ struct OpenAICompatibleAIService: AIServiceProtocol {
         }
 
         let envelope = try decodeChatEnvelope(from: data)
-        guard !envelope.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        guard !envelope.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw AIServiceError.emptyResponse
         }
         return envelope
     }
 
-    private func decodeChatEnvelope(from data: Data) throws -> String {
+    private func decodeChatEnvelope(from data: Data) throws -> (content: String, finishReason: String?) {
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let choices = root["choices"] as? [[String: Any]],
               let first = choices.first,
               let message = first["message"] as? [String: Any] else {
             throw AIServiceError.invalidJSON(detail: "缺少 choices.message 字段")
         }
-        if let text = message["content"] as? String {
-            return text
+        let finishReason = first["finish_reason"] as? String
+        if let text = message["content"] as? String,
+           !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return (text, finishReason)
         }
         if let parts = message["content"] as? [[String: Any]] {
             let merged = parts.compactMap { $0["text"] as? String }.joined(separator: "\n")
-            if !merged.isEmpty { return merged }
+            if !merged.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return (merged, finishReason)
+            }
+        }
+        if let reasoning = message["reasoning_content"] as? String,
+           !reasoning.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            throw AIServiceError.invalidJSON(detail: "模型仅返回思考过程未输出 JSON，finish_reason=\(finishReason ?? "unknown")")
         }
         throw AIServiceError.emptyResponse
     }
 
-    private func decodeJSON<T: Decodable>(_ type: T.Type, from raw: String) throws -> T {
+    private func decodeRecommendedRecipes(from raw: String, finishReason: String?) throws -> [RecipeSnapshot] {
+        let extracted = JSONPayloadCleaner.extractJSONString(from: raw)
+        let decoder = JSONDecoder()
+
+        if let data = extracted.data(using: .utf8) {
+            if let wrapped = try? decoder.decode(RawRecipeRecommendResponse.self, from: data) {
+                let list = wrapped.allRecipes
+                    .filter { !$0.title.isEmpty || !($0.ingredients ?? []).isEmpty }
+                    .map { $0.toSnapshot() }
+                if !list.isEmpty { return list }
+            }
+            if let directArray = try? decoder.decode([RawGeneratedRecipe].self, from: data) {
+                let list = directArray
+                    .filter { !$0.title.isEmpty || !($0.ingredients ?? []).isEmpty }
+                    .map { $0.toSnapshot() }
+                if !list.isEmpty { return list }
+            }
+            if let single = try? decoder.decode(RawGeneratedRecipe.self, from: data),
+               !single.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               !(single.ingredients ?? []).isEmpty {
+                return [single.toSnapshot()]
+            }
+        }
+
+        // Salvage complete recipe objects if output was truncated mid-array by max_tokens.
+        var objectStrings = JSONPayloadCleaner.salvageCompleteObjects(inArrayNamed: "recipes", from: raw)
+        if objectStrings.isEmpty {
+            objectStrings = JSONPayloadCleaner.salvageCompleteObjects(inArrayNamed: nil, from: raw)
+        }
+        let salvaged: [RecipeSnapshot] = objectStrings.compactMap { obj in
+            guard let data = obj.data(using: .utf8),
+                  let rec = try? decoder.decode(RawGeneratedRecipe.self, from: data),
+                  !rec.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                return nil
+            }
+            return rec.toSnapshot()
+        }
+        if !salvaged.isEmpty {
+            return salvaged
+        }
+
+        let snippet = sanitizedPreview(extracted)
+        if finishReason == "length" {
+            throw AIServiceError.invalidJSON(detail: "模型输出超过长度上限被截断，请重试或切换更精简的模型。片段：\(snippet)")
+        }
+        throw AIServiceError.invalidJSON(detail: "返回内容不是合法食谱 JSON。片段：\(snippet)")
+    }
+
+    private func decodeJSON<T: Decodable>(_ type: T.Type, from raw: String, finishReason: String? = nil) throws -> T {
         let extracted = JSONPayloadCleaner.extractJSONString(from: raw)
         guard let data = extracted.data(using: .utf8) else {
             throw AIServiceError.invalidJSON(detail: "UTF-8 编码转换失败")
@@ -615,8 +687,42 @@ struct OpenAICompatibleAIService: AIServiceProtocol {
         do {
             return try JSONDecoder().decode(T.self, from: data)
         } catch {
-            throw AIServiceError.invalidJSON(detail: error.localizedDescription)
+            if finishReason == "length" {
+                throw AIServiceError.invalidJSON(detail: "模型输出被长度上限截断，请重试。")
+            }
+            let detail = describeDecodingError(error)
+            let preview = sanitizedPreview(extracted)
+            throw AIServiceError.invalidJSON(detail: "\(detail) 片段：\(preview)")
         }
+    }
+
+    private func describeDecodingError(_ error: Error) -> String {
+        guard let decoding = error as? DecodingError else {
+            return error.localizedDescription
+        }
+        switch decoding {
+        case .keyNotFound(let key, _):
+            return "缺少字段 \(key.stringValue)。"
+        case .typeMismatch(let type, let ctx):
+            let path = ctx.codingPath.map(\.stringValue).joined(separator: ".")
+            return "字段 \(path.isEmpty ? "根节点" : path) 类型不匹配 \(type)。"
+        case .valueNotFound(let type, let ctx):
+            let path = ctx.codingPath.map(\.stringValue).joined(separator: ".")
+            return "字段 \(path.isEmpty ? "根节点" : path) 缺少 \(type) 值。"
+        case .dataCorrupted(let ctx):
+            return ctx.debugDescription
+        @unknown default:
+            return error.localizedDescription
+        }
+    }
+
+    private func sanitizedPreview(_ text: String) -> String {
+        let compact = text
+            .replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: "\r", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if compact.count <= 90 { return compact }
+        return "\(compact.prefix(55)) ... \(compact.suffix(28))"
     }
 }
 
@@ -676,7 +782,13 @@ private struct RawRecognizedItem: Decodable {
 }
 
 private struct RawRecipeRecommendResponse: Decodable {
-    let recipes: [RawGeneratedRecipe]
+    let recipes: [RawGeneratedRecipe]?
+    let data: [RawGeneratedRecipe]?
+    let items: [RawGeneratedRecipe]?
+
+    var allRecipes: [RawGeneratedRecipe] {
+        recipes ?? data ?? items ?? []
+    }
 }
 
 private struct RawGeneratedRecipe: Decodable {
@@ -697,10 +809,40 @@ private struct RawGeneratedRecipe: Decodable {
     let perServingCarbsG: Double?
     let perServingFatG: Double?
 
+    enum CodingKeys: String, CodingKey {
+        case title, summary, baseServings, prepMinutes, flavorTags, goalTags
+        case includesInstantFood, requiredCookwareCodes, matchReason
+        case ingredients, steps, qualityStandards
+        case perServingKcal, perServingProteinG, perServingCarbsG, perServingFatG
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.title = ((try? c.decodeIfPresent(String.self, forKey: .title)) ?? nil)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self.summary = (try? c.decodeIfPresent(String.self, forKey: .summary)) ?? nil
+        self.baseServings = c.decodeFlexibleInt(forKey: .baseServings)
+        self.prepMinutes = c.decodeFlexibleInt(forKey: .prepMinutes)
+        self.flavorTags = (try? c.decodeIfPresent([String].self, forKey: .flavorTags)) ?? nil
+        self.goalTags = (try? c.decodeIfPresent([String].self, forKey: .goalTags)) ?? nil
+        self.includesInstantFood = c.decodeFlexibleBool(forKey: .includesInstantFood)
+        self.requiredCookwareCodes = (try? c.decodeIfPresent([String].self, forKey: .requiredCookwareCodes)) ?? nil
+        self.matchReason = (try? c.decodeIfPresent(String.self, forKey: .matchReason)) ?? nil
+        self.ingredients = ((try? c.decodeIfPresent([RecipeIngredient].self, forKey: .ingredients)) ?? nil)?
+            .filter { !$0.name.isEmpty }
+        self.steps = ((try? c.decodeIfPresent([RecipeStep].self, forKey: .steps)) ?? nil)?
+            .filter { !$0.instruction.isEmpty }
+        self.qualityStandards = (try? c.decodeIfPresent(RecipeQualityStandards.self, forKey: .qualityStandards)) ?? nil
+        self.perServingKcal = c.decodeFlexibleDouble(forKey: .perServingKcal)
+        self.perServingProteinG = c.decodeFlexibleDouble(forKey: .perServingProteinG)
+        self.perServingCarbsG = c.decodeFlexibleDouble(forKey: .perServingCarbsG)
+        self.perServingFatG = c.decodeFlexibleDouble(forKey: .perServingFatG)
+    }
+
     func toSnapshot() -> RecipeSnapshot {
         RecipeSnapshot(
             id: UUID(),
-            title: title,
+            title: title.isEmpty ? "AI 推荐菜谱" : title,
             summary: summary ?? "",
             source: .aiGenerated,
             baseServings: max(1, baseServings ?? 1),

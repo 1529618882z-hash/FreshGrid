@@ -33,6 +33,13 @@ struct FridgeView: View {
     @State private var urgencyFilter: UrgencyFilterOption = .all
     @State private var zones: [StorageZone] = []
     @State private var activeItems: [InventoryItem] = []
+    @State private var zoneRows: [ZoneRowPack] = []
+    @State private var itemsByZoneId: [UUID: [InventoryItem]] = [:]
+    @State private var unassignedItems: [InventoryItem] = []
+    @State private var expiredCount: Int = 0
+    @State private var soonCount: Int = 0
+    @State private var urgencyGroups: [ExpiryUrgencyGroup] = []
+    @State private var lastLoadedRevision: Int = -1
 
     @State private var showZoneEditor = false
     @State private var showBarcodeScanner = false
@@ -44,20 +51,11 @@ struct FridgeView: View {
     @State private var selectedItemForDetail: InventoryItem? = nil
     @State private var showAddMenuDialog = false
 
-    private var expiredItems: [InventoryItem] {
-        activeItems.filter { $0.urgency() == .expired }
-    }
-
-    private var soonItems: [InventoryItem] {
-        activeItems.filter { $0.urgency() == .urgent || $0.urgency() == .soon }
-    }
-
-    private var filteredItems: [InventoryItem] {
-        switch urgencyFilter {
-        case .all: return activeItems
-        case .expired: return expiredItems
-        case .expiringSoon: return soonItems
-        }
+    private struct ExpiryUrgencyGroup: Identifiable {
+        let title: String
+        let urgency: ExpiryUrgency
+        let list: [InventoryItem]
+        var id: String { title }
     }
 
     var body: some View {
@@ -67,7 +65,7 @@ struct FridgeView: View {
 
                 ScrollView {
                     LazyVStack(spacing: AppSpacing.sectionGap) {
-                        if !expiredItems.isEmpty || !soonItems.isEmpty {
+                        if expiredCount > 0 || soonCount > 0 {
                             expiryAlertStrip
                         }
 
@@ -135,13 +133,13 @@ struct FridgeView: View {
                 }
                 Button("取消", role: .cancel) {}
             }
-            .sheet(isPresented: $showZoneEditor, onDismiss: reloadData) {
+            .sheet(isPresented: $showZoneEditor, onDismiss: { reloadData(force: true) }) {
                 ZoneEditorSheet()
             }
-            .sheet(item: $editorDraft, onDismiss: reloadData) { seed in
+            .sheet(item: $editorDraft, onDismiss: { reloadData(force: false) }) { seed in
                 ItemEditorSheet(seed: seed, zones: zones)
             }
-            .sheet(item: $selectedItemForDetail, onDismiss: reloadData) { item in
+            .sheet(item: $selectedItemForDetail, onDismiss: { reloadData(force: false) }) { item in
                 ItemDetailSheet(item: item, zones: zones) { editing in
                     selectedItemForDetail = nil
                     Task { @MainActor in
@@ -189,7 +187,7 @@ struct FridgeView: View {
                     }
                 )
             }
-            .sheet(isPresented: $showVisionImport, onDismiss: reloadData) {
+            .sheet(isPresented: $showVisionImport, onDismiss: { reloadData(force: false) }) {
                 AIVisionImportSheet(
                     initialMode: visionImportMode,
                     barcodeHint: visionBarcodeHint,
@@ -197,11 +195,14 @@ struct FridgeView: View {
                 )
             }
             .onAppear {
-                reloadData()
+                reloadData(force: lastLoadedRevision == -1)
                 consumePendingIntentIfNeeded()
             }
             .onChange(of: container.dataRevision) { _, _ in
-                reloadData()
+                reloadData(force: true)
+            }
+            .onChange(of: urgencyFilter) { _, _ in
+                recomputeDerived()
             }
             .onChange(of: container.pendingQuickAddTrigger) { _, _ in
                 consumePendingIntentIfNeeded()
@@ -220,9 +221,9 @@ struct FridgeView: View {
                     urgencyFilter = .all
                 }
 
-                if !expiredItems.isEmpty {
+                if expiredCount > 0 {
                     alertCapsule(
-                        title: "已过期 \(expiredItems.count)",
+                        title: "已过期 \(expiredCount)",
                         tint: .statusUrgent,
                         selected: urgencyFilter == .expired
                     ) {
@@ -230,9 +231,9 @@ struct FridgeView: View {
                     }
                 }
 
-                if !soonItems.isEmpty {
+                if soonCount > 0 {
                     alertCapsule(
-                        title: "3 天内临期 \(soonItems.count)",
+                        title: "3 天内临期 \(soonCount)",
                         tint: .statusSoon,
                         selected: urgencyFilter == .expiringSoon
                     ) {
@@ -264,13 +265,12 @@ struct FridgeView: View {
     }
 
     private var fridgeGridContent: some View {
-        let rows = buildZoneRows(from: zones)
-        return VStack(spacing: AppSpacing.zoneGridGap) {
-            ForEach(rows) { row in
+        LazyVStack(spacing: AppSpacing.zoneGridGap) {
+            ForEach(zoneRows) { row in
                 if row.zones.count == 1, let single = row.zones.first {
                     FridgeZoneCard(
                         zone: single,
-                        items: items(in: single),
+                        items: itemsByZoneId[single.id] ?? [],
                         isCompactHalfWidth: false,
                         onAddTapped: { openManualAdd(zone: single) },
                         onItemTapped: { selectedItemForDetail = $0 }
@@ -280,7 +280,7 @@ struct FridgeView: View {
                         ForEach(row.zones, id: \.id) { zone in
                             FridgeZoneCard(
                                 zone: zone,
-                                items: items(in: zone),
+                                items: itemsByZoneId[zone.id] ?? [],
                                 isCompactHalfWidth: true,
                                 onAddTapped: { openManualAdd(zone: zone) },
                                 onItemTapped: { selectedItemForDetail = $0 }
@@ -293,12 +293,11 @@ struct FridgeView: View {
                 }
             }
 
-            let unassigned = filteredItems.filter { $0.zone == nil }
-            if !unassigned.isEmpty {
+            if !unassignedItems.isEmpty {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("未分配温区")
                         .font(.headline.weight(.semibold))
-                    ForEach(unassigned, id: \.id) { item in
+                    ForEach(unassignedItems, id: \.id) { item in
                         ExpiryListRow(item: item) {
                             selectedItemForDetail = item
                         }
@@ -310,16 +309,8 @@ struct FridgeView: View {
     }
 
     private var expiryListContent: some View {
-        let groups: [(title: String, urgency: ExpiryUrgency, list: [InventoryItem])] = [
-            ("已过期", .expired, filteredItems.filter { $0.urgency() == .expired }),
-            ("紧急消耗 · 今明到期", .urgent, filteredItems.filter { $0.urgency() == .urgent }),
-            ("即将过期 · 2-3 天", .soon, filteredItems.filter { $0.urgency() == .soon }),
-            ("状态良好", .fresh, filteredItems.filter { $0.urgency() == .fresh }),
-            ("未设保存期限", .unknown, filteredItems.filter { $0.urgency() == .unknown })
-        ].filter { !$0.list.isEmpty }
-
-        return VStack(spacing: AppSpacing.zoneGridGap) {
-            ForEach(groups, id: \.title) { group in
+        LazyVStack(spacing: AppSpacing.zoneGridGap) {
+            ForEach(urgencyGroups) { group in
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
                         Circle()
@@ -371,10 +362,6 @@ struct FridgeView: View {
         }
     }
 
-    private func items(in zone: StorageZone) -> [InventoryItem] {
-        filteredItems.filter { $0.zone?.id == zone.id }
-    }
-
     private func suggestedZone(for kind: InventoryItemKind) -> StorageZone? {
         switch kind {
         case .condiment:
@@ -388,9 +375,73 @@ struct FridgeView: View {
         editorDraft = ItemEditorSeed(defaultZone: zone)
     }
 
-    private func reloadData() {
+    private func reloadData(force: Bool) {
+        let rev = container.dataRevision
+        if !force && rev == lastLoadedRevision {
+            return
+        }
+        lastLoadedRevision = rev
         zones = (try? container.inventory.fetchZones(includeArchived: false)) ?? []
         activeItems = (try? container.inventory.fetchActiveItems()) ?? []
+        zoneRows = buildZoneRows(from: zones)
+        recomputeDerived()
+    }
+
+    private func recomputeDerived() {
+        let now = Date()
+        let cal = Calendar.current
+        var expCount = 0
+        var snCount = 0
+
+        var expiredBucket: [InventoryItem] = []
+        var urgentBucket: [InventoryItem] = []
+        var soonBucket: [InventoryItem] = []
+        var freshBucket: [InventoryItem] = []
+        var unknownBucket: [InventoryItem] = []
+        var byZone: [UUID: [InventoryItem]] = [:]
+        var unassigned: [InventoryItem] = []
+
+        for item in activeItems {
+            let u = item.urgency(referenceDate: now, calendar: cal)
+            if u == .expired { expCount += 1 }
+            if u == .urgent || u == .soon { snCount += 1 }
+
+            let include: Bool
+            switch urgencyFilter {
+            case .all: include = true
+            case .expired: include = (u == .expired)
+            case .expiringSoon: include = (u == .urgent || u == .soon)
+            }
+            guard include else { continue }
+
+            if let zoneId = item.zone?.id {
+                byZone[zoneId, default: []].append(item)
+            } else {
+                unassigned.append(item)
+            }
+
+            switch u {
+            case .expired: expiredBucket.append(item)
+            case .urgent: urgentBucket.append(item)
+            case .soon: soonBucket.append(item)
+            case .fresh: freshBucket.append(item)
+            case .unknown: unknownBucket.append(item)
+            }
+        }
+
+        expiredCount = expCount
+        soonCount = snCount
+        itemsByZoneId = byZone
+        unassignedItems = unassigned
+
+        let candidateGroups: [ExpiryUrgencyGroup] = [
+            ExpiryUrgencyGroup(title: "已过期", urgency: .expired, list: expiredBucket),
+            ExpiryUrgencyGroup(title: "紧急消耗 · 今明到期", urgency: .urgent, list: urgentBucket),
+            ExpiryUrgencyGroup(title: "即将过期 · 2-3 天", urgency: .soon, list: soonBucket),
+            ExpiryUrgencyGroup(title: "状态良好", urgency: .fresh, list: freshBucket),
+            ExpiryUrgencyGroup(title: "未设保存期限", urgency: .unknown, list: unknownBucket)
+        ]
+        urgencyGroups = candidateGroups.filter { !$0.list.isEmpty }
     }
 
     private func consumePendingIntentIfNeeded() {

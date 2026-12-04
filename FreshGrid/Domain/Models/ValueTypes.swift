@@ -76,14 +76,14 @@ struct RecipeIngredient: Codable, Hashable, Sendable, Identifiable {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.id = (try? container.decode(UUID.self, forKey: .id)) ?? UUID()
-        self.name = try container.decode(String.self, forKey: .name)
-        self.amount = (try? container.decode(Double.self, forKey: .amount)) ?? 0
-        self.unit = (try? container.decode(String.self, forKey: .unit)) ?? "g"
+        self.name = (try? container.decode(String.self, forKey: .name))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self.amount = container.decodeFlexibleDouble(forKey: .amount) ?? 0
+        self.unit = (try? container.decodeIfPresent(String.self, forKey: .unit)) ?? "g"
         self.group = try? container.decodeIfPresent(String.self, forKey: .group)
         self.note = try? container.decodeIfPresent(String.self, forKey: .note)
-        self.isOptional = (try? container.decode(Bool.self, forKey: .isOptional)) ?? false
-        self.isPantrySeasoning = (try? container.decode(Bool.self, forKey: .isPantrySeasoning)) ?? false
-        self.estimatedKcal = (try? container.decode(Double.self, forKey: .estimatedKcal)) ?? 0
+        self.isOptional = container.decodeFlexibleBool(forKey: .isOptional) ?? false
+        self.isPantrySeasoning = container.decodeFlexibleBool(forKey: .isPantrySeasoning) ?? false
+        self.estimatedKcal = container.decodeFlexibleDouble(forKey: .estimatedKcal) ?? 0
     }
 
     func formattedAmount(scale: Double) -> String {
@@ -121,10 +121,10 @@ struct RecipeStep: Codable, Hashable, Sendable, Identifiable {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.id = (try? container.decode(UUID.self, forKey: .id)) ?? UUID()
-        self.index = (try? container.decode(Int.self, forKey: .index)) ?? 1
+        self.index = container.decodeFlexibleInt(forKey: .index) ?? 1
         self.phase = try? container.decodeIfPresent(String.self, forKey: .phase)
-        self.instruction = try container.decode(String.self, forKey: .instruction)
-        self.timerSeconds = try? container.decodeIfPresent(Int.self, forKey: .timerSeconds)
+        self.instruction = (try? container.decode(String.self, forKey: .instruction))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self.timerSeconds = container.decodeFlexibleInt(forKey: .timerSeconds)
     }
 }
 
@@ -296,6 +296,7 @@ struct RecipeSnapshot: Hashable, Sendable, Identifiable {
     var isFavorite: Bool
     var cookedCount: Int
     var matchReason: String?
+    var folderName: String = ""
 }
 
 struct RecommendationFilter: Hashable, Sendable {
@@ -484,6 +485,62 @@ enum JSONStringCodec {
             return fallback
         }
         return decoded
+    }
+}
+
+extension KeyedDecodingContainer {
+    func decodeFlexibleDouble(forKey key: Key) -> Double? {
+        if let val = (try? decodeIfPresent(Double.self, forKey: key)) ?? nil {
+            return val
+        }
+        if let intVal = (try? decodeIfPresent(Int.self, forKey: key)) ?? nil {
+            return Double(intVal)
+        }
+        if let str = (try? decodeIfPresent(String.self, forKey: key)) ?? nil {
+            let trimmed = str.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let direct = Double(trimmed) { return direct }
+            var digits = ""
+            var sawDot = false
+            for ch in trimmed {
+                if ch.isNumber {
+                    digits.append(ch)
+                } else if ch == "." && !sawDot && !digits.isEmpty {
+                    digits.append(ch)
+                    sawDot = true
+                } else if !digits.isEmpty {
+                    break
+                }
+            }
+            return Double(digits)
+        }
+        return nil
+    }
+
+    func decodeFlexibleInt(forKey key: Key) -> Int? {
+        if let val = (try? decodeIfPresent(Int.self, forKey: key)) ?? nil {
+            return val
+        }
+        if let dbl = decodeFlexibleDouble(forKey: key) {
+            return Int(dbl.rounded())
+        }
+        return nil
+    }
+
+    func decodeFlexibleBool(forKey key: Key) -> Bool? {
+        if let val = (try? decodeIfPresent(Bool.self, forKey: key)) ?? nil {
+            return val
+        }
+        if let intVal = (try? decodeIfPresent(Int.self, forKey: key)) ?? nil {
+            return intVal != 0
+        }
+        if let str = (try? decodeIfPresent(String.self, forKey: key)) ?? nil {
+            switch str.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+            case "true", "1", "yes", "是": return true
+            case "false", "0", "no", "否": return false
+            default: return nil
+            }
+        }
+        return nil
     }
 }
 

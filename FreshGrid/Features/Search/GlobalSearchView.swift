@@ -5,8 +5,11 @@ struct GlobalSearchView: View {
 
     @State private var query: String = ""
     @State private var zones: [StorageZone] = []
+    @State private var allItems: [InventoryItem] = []
+    @State private var allRecipeSnapshots: [RecipeSnapshot] = []
     @State private var matchedItems: [InventoryItem] = []
-    @State private var matchedRecipes: [Recipe] = []
+    @State private var matchedRecipes: [RecipeSnapshot] = []
+    @State private var lastLoadedRevision: Int = -1
     @State private var selectedItem: InventoryItem? = nil
     @State private var editingSeed: ItemEditorSeed? = nil
     @State private var selectedRecipe: RecipeSnapshot? = nil
@@ -62,19 +65,24 @@ struct GlobalSearchView: View {
 
                 if !matchedRecipes.isEmpty {
                     Section("食谱 · \(matchedRecipes.count)") {
-                        ForEach(matchedRecipes, id: \.id) { recipe in
+                        ForEach(matchedRecipes) { recipe in
                             Button {
-                                selectedRecipe = recipe.makeSnapshot()
+                                selectedRecipe = recipe
                             } label: {
                                 HStack {
                                     VStack(alignment: .leading, spacing: 3) {
                                         Text(recipe.title)
                                             .font(.body.weight(.medium))
                                             .foregroundStyle(.primary)
-                                        Text("\(recipe.prepMinutes) 分钟 · \(Int(recipe.perServingKcal.rounded())) kcal/份")
-                                            .font(.caption)
-                                            .monospacedDigit()
-                                            .foregroundStyle(.secondary)
+                                        HStack(spacing: 6) {
+                                            Text("\(recipe.prepMinutes) 分钟 · \(Int(recipe.perServingNutrition.kcal.rounded())) kcal/份")
+                                                .monospacedDigit()
+                                            if !recipe.folderName.isEmpty {
+                                                Text("· \(recipe.folderName)")
+                                            }
+                                        }
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
                                     }
                                     Spacer()
                                     if recipe.isFavorite {
@@ -94,7 +102,7 @@ struct GlobalSearchView: View {
             }
             .navigationTitle("搜索")
             .searchable(text: $query, placement: .automatic, prompt: "搜索食材、酱料、速食、温区或食谱")
-            .sheet(item: $selectedItem, onDismiss: runSearch) { item in
+            .sheet(item: $selectedItem, onDismiss: { refreshCache(force: false) }) { item in
                 ItemDetailSheet(item: item, zones: zones) { editing in
                     selectedItem = nil
                     Task { @MainActor in
@@ -102,31 +110,59 @@ struct GlobalSearchView: View {
                     }
                 }
             }
-            .sheet(item: $editingSeed, onDismiss: runSearch) { seed in
+            .sheet(item: $editingSeed, onDismiss: { refreshCache(force: false) }) { seed in
                 ItemEditorSheet(seed: seed, zones: zones)
             }
             .navigationDestination(item: $selectedRecipe) { snapshot in
                 RecipeDetailView(initialRecipe: snapshot)
             }
-            .onAppear(perform: runSearch)
-            .onChange(of: query) { _, _ in
-                runSearch()
+            .onAppear {
+                refreshCache(force: lastLoadedRevision == -1)
+            }
+            .task(id: query) {
+                let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty {
+                    try? await Task.sleep(for: .milliseconds(150))
+                    if Task.isCancelled { return }
+                }
+                applyFilter()
             }
             .onChange(of: container.dataRevision) { _, _ in
-                runSearch()
+                refreshCache(force: true)
             }
         }
     }
 
-    private func runSearch() {
+    private func refreshCache(force: Bool) {
+        let rev = container.dataRevision
+        if !force && rev == lastLoadedRevision { return }
+        lastLoadedRevision = rev
         zones = (try? container.inventory.fetchZones(includeArchived: false)) ?? []
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        allItems = (try? container.inventory.fetchActiveItems()) ?? []
+        allRecipeSnapshots = ((try? container.recipe.fetchAll()) ?? []).map { $0.makeSnapshot() }
+        applyFilter()
+    }
+
+    private func applyFilter() {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if trimmed.isEmpty {
-            matchedItems = Array(((try? container.inventory.fetchActiveItems()) ?? []).prefix(6))
-            matchedRecipes = Array(((try? container.recipe.fetchAll()) ?? []).prefix(6))
+            matchedItems = Array(allItems.prefix(6))
+            matchedRecipes = Array(allRecipeSnapshots.prefix(6))
         } else {
-            matchedItems = (try? container.inventory.searchActiveItems(query: trimmed)) ?? []
-            matchedRecipes = (try? container.recipe.searchRecipes(query: trimmed)) ?? []
+            matchedItems = allItems.filter { item in
+                item.name.lowercased().contains(trimmed)
+                    || (item.brand?.lowercased().contains(trimmed) ?? false)
+                    || (item.zone?.name.lowercased().contains(trimmed) ?? false)
+                    || (item.barcode?.contains(trimmed) ?? false)
+            }
+            matchedRecipes = allRecipeSnapshots.filter { rec in
+                rec.title.lowercased().contains(trimmed)
+                    || rec.summary.lowercased().contains(trimmed)
+                    || rec.folderName.lowercased().contains(trimmed)
+                    || rec.flavorTags.contains(where: { $0.lowercased().contains(trimmed) })
+                    || rec.goalTags.contains(where: { $0.lowercased().contains(trimmed) })
+                    || rec.ingredients.contains(where: { $0.name.lowercased().contains(trimmed) })
+            }
         }
     }
 }

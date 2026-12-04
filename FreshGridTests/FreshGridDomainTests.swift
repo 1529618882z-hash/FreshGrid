@@ -629,6 +629,62 @@ struct FreshGridDomainTests {
         #expect(decoded.state == "")
     }
 
+    @Test func jsonPayloadCleanerStripsThinkTrailingCommaAndSalvagesTruncatedRecipes() throws {
+        let noisy = """
+        <think>先考虑一下 {临期食材} 的搭配方案</think>
+        ```json
+        {"recipes":[{"title":"番茄滑蛋","kcal":280,}],}
+        ```
+        """
+        let cleaned = JSONPayloadCleaner.extractJSONString(from: noisy)
+        #expect(cleaned == #"{"recipes":[{"title":"番茄滑蛋","kcal":280}]}"#)
+
+        let truncated = """
+        ```json
+        {"recipes":[{"title":"第一道菜","prepMinutes":10},{"title":"第二道菜","prepMinutes":15},{"title":"被截断的第三道","prepMinutes":
+        """
+        let salvaged = JSONPayloadCleaner.salvageCompleteObjects(inArrayNamed: "recipes", from: truncated)
+        #expect(salvaged.count == 2)
+        #expect(salvaged[0].contains("第一道菜"))
+        #expect(salvaged[1].contains("第二道菜"))
+
+        // Flexible decoding for string numbers & float timer values emitted by LLMs
+        let ingJSON = Data(#"{"name":"干拉条子面","amount":"85g","unit":"g","isPantrySeasoning":"false","estimatedKcal":"293"}"#.utf8)
+        let ing = try JSONDecoder().decode(RecipeIngredient.self, from: ingJSON)
+        #expect(ing.amount == 85)
+        #expect(ing.estimatedKcal == 293)
+        #expect(ing.isPantrySeasoning == false)
+
+        let stepJSON = Data(#"{"index":"2","phase":"炒制","instruction":"大火翻炒","timerSeconds":90.0}"#.utf8)
+        let step = try JSONDecoder().decode(RecipeStep.self, from: stepJSON)
+        #expect(step.index == 2)
+        #expect(step.timerSeconds == 90)
+    }
+
+    @Test @MainActor func recipeRepositoryFolderAssignRenameAndClearPreservesRecipes() throws {
+        let modelContainer = AppModelContainerFactory.makeContainer(inMemory: true)
+        let repo = SwiftDataRecipeRepository(context: modelContainer.mainContext)
+        let r1 = makeRecipe(title: "打抛饭", cookware: ["wok"], ingredients: ["猪肉馅"])
+        let r2 = makeRecipe(title: "拌面", cookware: ["wok"], ingredients: ["牛肉"])
+
+        _ = try repo.upsertRecipe(r1)
+        _ = try repo.upsertRecipe(r2)
+
+        try repo.updateFolder(recipeId: r1.id, folderName: "盖浇饭")
+        try repo.updateFolder(recipeId: r2.id, folderName: "盖浇饭")
+        #expect((try repo.fetchRecipe(id: r1.id))?.folderName == "盖浇饭")
+
+        try repo.renameFolder(from: "盖浇饭", to: "工作日快手")
+        #expect((try repo.fetchRecipe(id: r1.id))?.folderName == "工作日快手")
+        #expect((try repo.fetchRecipe(id: r2.id))?.folderName == "工作日快手")
+
+        try repo.clearFolder(named: "工作日快手")
+        let kept1 = try repo.fetchRecipe(id: r1.id)
+        let kept2 = try repo.fetchRecipe(id: r2.id)
+        #expect(kept1 != nil && kept1?.folderName == "")
+        #expect(kept2 != nil && kept2?.folderName == "")
+    }
+
     // MARK: - Helpers
 
     private func makeSnapshot(name: String, daysLeft: Int, urgency: ExpiryUrgency) -> InventoryItemSnapshot {
