@@ -23,7 +23,7 @@ struct ConcentricTileModifier: ViewModifier {
     var showBorder: Bool
 
     func body(content: Content) -> some View {
-        let shape = ConcentricRectangle(corners: .concentric(minimum: minimumRadius), isUniform: false)
+        let shape = ConcentricRectangle(corners: .concentric(minimum: .fixed(minimumRadius)), isUniform: false)
         content
             .background(fill, in: shape)
             .overlay {
