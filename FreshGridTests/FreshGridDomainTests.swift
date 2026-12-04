@@ -571,6 +571,64 @@ struct FreshGridDomainTests {
         #expect(preferredHit?.isFlexible == false)
     }
 
+    @Test func offlineParserInfersStepPhasesAndMatchesLatiaozi() throws {
+        let raw = """
+        过油肉拌面 SOP
+        份量：1份
+        食材：
+        牛肉 200g
+        干拉条子面 85g
+        步骤：
+        1. 牛肉逆着纹理切成2—3mm厚的薄片。
+        2. 牛肉加小苏打和生抽抓匀腌制10分钟。
+        3. 所有炒面料汁混合均匀。
+        4. 水烧开后放入干拉条子面，按包装时间煮熟过凉。
+        5. 炒锅烧热倒油，把拉条子倒入大火翻炒2分钟。
+        6. 大火收汁装盘出锅。
+        """
+
+        let latiaoziRule = ShelfLifeRule(
+            categoryTag: "latiaozi",
+            displayName: "干拉条子面",
+            keywords: ["干拉条子面", "拉条子"],
+            defaultKind: "fresh",
+            foodGroup: "grain",
+            chilledUnopened: 180,
+            chilledOpened: 90,
+            softFreezeUnopened: 180,
+            softFreezeOpened: 90,
+            frozenUnopened: 365,
+            frozenOpened: 180,
+            pantryUnopened: 365,
+            pantryOpened: 120,
+            defaultKcalPer100g: 345,
+            defaultProteinPer100g: 11.2,
+            defaultCarbsPer100g: 72.0,
+            defaultFatPer100g: 1.3,
+            defaultUnitHint: "g"
+        )
+
+        let parsed = LocalRecipeTextParser.parse(rawText: raw, rules: [latiaoziRule])
+        #expect(parsed.steps.count == 6)
+        #expect(parsed.steps[0].phase == "备菜切配")
+        #expect(parsed.steps[1].phase == "腌制上浆")
+        #expect(parsed.steps[2].phase == "调制料汁")
+        #expect(parsed.steps[3].phase == "焯水煮面")
+        #expect(parsed.steps[4].phase == "炒制")
+        #expect(parsed.steps[5].phase == "收汁出锅")
+
+        let noodle = parsed.ingredients.first(where: { $0.name == "干拉条子面" })!
+        #expect(noodle.estimatedKcal == 293)
+
+        // Lenient decoding when AI omits or nulls partial qualityStandards fields
+        let partialJSON = Data(#"{"color":"油亮","texture":null}"#.utf8)
+        let decoded = try JSONDecoder().decode(RecipeQualityStandards.self, from: partialJSON)
+        #expect(decoded.color == "油亮")
+        #expect(decoded.texture == "")
+        #expect(decoded.taste == "")
+        #expect(decoded.state == "")
+    }
+
     // MARK: - Helpers
 
     private func makeSnapshot(name: String, daysLeft: Int, urgency: ExpiryUrgency) -> InventoryItemSnapshot {

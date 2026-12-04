@@ -11,6 +11,9 @@ struct RecipeDetailView: View {
     @State private var inventorySnapshots: [InventoryItemSnapshot] = []
     @State private var showDeductionSheet = false
     @State private var showEditSheet = false
+    @State private var editDraftRecipe: RecipeSnapshot? = nil
+    @State private var isOptimizingWithAI = false
+    @State private var aiOptimizeError: String? = nil
     @State private var showAddToPlanDialog = false
     @State private var bannerNote: String? = nil
 
@@ -88,6 +91,20 @@ struct RecipeDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
+                if container.currentAIConfiguration().isConfigured {
+                    Button {
+                        Task { await runAIOptimize() }
+                    } label: {
+                        if isOptimizingWithAI {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Image(systemName: "sparkles")
+                        }
+                    }
+                    .disabled(isOptimizingWithAI)
+                    .accessibilityLabel("AI 优化 SOP 分组与热量")
+                }
+
                 Button {
                     UIPasteboard.general.string = LocalRecipeTextParser.formatAsSOP(recipe, servings: servings)
                     bannerNote = "已按当前 \(servings) 份复制标准 SOP 文本。"
@@ -97,6 +114,7 @@ struct RecipeDetailView: View {
                 .accessibilityLabel("复制 SOP 文本")
 
                 Button("编辑") {
+                    editDraftRecipe = recipe
                     showEditSheet = true
                 }
                 Button {
@@ -108,17 +126,26 @@ struct RecipeDetailView: View {
                 .accessibilityLabel(recipe.isFavorite ? "取消收藏" : "收藏食谱")
             }
         }
-        .sheet(isPresented: $showEditSheet) {
+        .sheet(isPresented: $showEditSheet, onDismiss: { editDraftRecipe = nil }) {
             RecipeEditorSheet(
-                seed: RecipeEditorSeed(recipe: recipe, isEditingExisting: true),
+                seed: RecipeEditorSeed(recipe: editDraftRecipe ?? recipe, isEditingExisting: true),
                 onSaved: { updated in
                     recipe = updated
+                    editDraftRecipe = nil
                     bannerNote = "菜谱已更新。"
                 },
                 onDeleted: {
                     dismiss()
                 }
             )
+        }
+        .alert("AI 优化失败", isPresented: Binding(
+            get: { aiOptimizeError != nil },
+            set: { if !$0 { aiOptimizeError = nil } }
+        )) {
+            Button("确定", role: .cancel) { aiOptimizeError = nil }
+        } message: {
+            Text(aiOptimizeError ?? "")
         }
         .confirmationDialog("添加到今日哪一餐", isPresented: $showAddToPlanDialog, titleVisibility: .visible) {
             ForEach(MealSlot.allCases) { slot in
@@ -408,6 +435,19 @@ struct RecipeDetailView: View {
         .padding(.horizontal, 9)
         .padding(.vertical, 4)
         .background(Color.appSurfaceSecondary, in: Capsule())
+    }
+
+    private func runAIOptimize() async {
+        isOptimizingWithAI = true
+        aiOptimizeError = nil
+        defer { isOptimizingWithAI = false }
+        do {
+            let optimized = try await container.aiService.optimizeRecipeSOP(recipe)
+            editDraftRecipe = optimized
+            showEditSheet = true
+        } catch {
+            aiOptimizeError = error.localizedDescription
+        }
     }
 
     private func toggleFavorite() {

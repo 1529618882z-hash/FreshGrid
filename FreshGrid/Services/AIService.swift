@@ -66,7 +66,7 @@ struct OpenAICompatibleAIService: AIServiceProtocol {
     private let configStore: AIConfigurationStore
     private let timeoutSeconds: TimeInterval
 
-    init(configStore: AIConfigurationStore = AIConfigurationStore(), timeoutSeconds: TimeInterval = 30) {
+    init(configStore: AIConfigurationStore = AIConfigurationStore(), timeoutSeconds: TimeInterval = 60) {
         self.configStore = configStore
         self.timeoutSeconds = timeoutSeconds
     }
@@ -115,6 +115,65 @@ struct OpenAICompatibleAIService: AIServiceProtocol {
         struct DaysResponse: Decodable { let days: Int }
         let decoded = try decodeJSON(DaysResponse.self, from: raw)
         return max(1, min(1095, decoded.days))
+    }
+
+    func estimateFoodNutrition(
+        name: String,
+        foodGroup: FoodCategoryGroup,
+        zoneType: StorageZoneType,
+        isOpened: Bool
+    ) async throws -> EstimatedFoodInfo {
+        let config = try requireConfig()
+        let systemPrompt = """
+        你是中国食物成分表与食品安全营养估算助手。请根据食材或食品名称，给出每 100g（液体为每 100ml）的准确参考热量与三大营养素、最匹配的分类代码以及家庭保守保存天数。
+        foodGroup 仅使用：meat, poultry, seafood, vegetable, mushroom, fruit, eggDairy, tofu, grain, condiment, oil, pickle, instantMeal, frozenFood, dryNut, beverage, leftover, other。
+        basis 仅使用：per100g, per100ml, perServing, perPiece。
+        注意区分干制品与熟制品热量（例如干拉条子面约 345 kcal/100g，熟面约 130 kcal/100g）。
+        严格只输出 JSON 对象：
+        {
+          "basis": "per100g",
+          "kcal": 数值,
+          "proteinG": 数值,
+          "carbsG": 数值,
+          "fatG": 数值,
+          "foodGroup": "grain",
+          "suggestedShelfLifeDays": 整数,
+          "note": "简短依据如按干面条估算"
+        }
+        """
+        let userText = "食材名称：\(name)\n当前分类：\(foodGroup.title)\n存放温区：\(zoneType.title) \(zoneType.defaultTemperatureLabel)\n开封状态：\(isOpened ? "已开封" : "未开封")"
+        let raw = try await sendChatRequest(
+            config: config,
+            model: config.textModel,
+            systemPrompt: systemPrompt,
+            userText: userText,
+            imagesJPEGData: [],
+            temperature: 0.1,
+            maxTokens: 240
+        )
+        struct RawFoodInfo: Decodable {
+            let basis: String?
+            let kcal: Double?
+            let proteinG: Double?
+            let carbsG: Double?
+            let fatG: Double?
+            let foodGroup: String?
+            let suggestedShelfLifeDays: Int?
+            let note: String?
+        }
+        let decoded = try decodeJSON(RawFoodInfo.self, from: raw)
+        return EstimatedFoodInfo(
+            nutrition: NutritionSnapshot(
+                kcal: max(0, (decoded.kcal ?? 0).rounded()),
+                proteinG: max(0, ((decoded.proteinG ?? 0) * 10).rounded() / 10),
+                carbsG: max(0, ((decoded.carbsG ?? 0) * 10).rounded() / 10),
+                fatG: max(0, ((decoded.fatG ?? 0) * 10).rounded() / 10)
+            ),
+            basis: NutritionBasis(rawValue: decoded.basis ?? "") ?? .per100g,
+            suggestedFoodGroup: FoodCategoryGroup(rawValue: decoded.foodGroup ?? "") ?? foodGroup,
+            suggestedShelfLifeDays: decoded.suggestedShelfLifeDays.map { max(1, min(1095, $0)) },
+            note: decoded.note
+        )
     }
 
     func recognizeItems(imagesJPEGData: [Data], barcodeHint: String?) async throws -> [RecognizedItemDraft] {
@@ -228,10 +287,10 @@ struct OpenAICompatibleAIService: AIServiceProtocol {
               "requiredCookwareCodes": ["rice_cooker"],
               "matchReason": "推荐理由，说明消耗了哪些临期食材或适配目标",
               "ingredients": [
-                {"name": "食材名", "amount": 数值, "unit": "g|ml|个|袋", "group": "主料|腌料|炒制调料|酱汁|辅料", "note": "可选数量/区间备注如4根或150-180g", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 数值}
+                {"name": "食材名", "amount": 数值, "unit": "g|ml|个|袋", "group": "主料|配菜辅料|肉类腌料|酱汁料汁|炒制调料|炒制用油|出锅点缀", "note": "可选数量/区间备注如4根或150-180g", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 数值}
               ],
               "steps": [
-                {"index": 1, "phase": "预处理|炒制", "instruction": "步骤描述", "timerSeconds": 秒数或null}
+                {"index": 1, "phase": "备菜切配|腌制上浆|调制料汁|焯水煮面|炒制|收汁出锅", "instruction": "步骤描述", "timerSeconds": 秒数或null}
               ],
               "qualityStandards": {"color": "色泽标准", "texture": "口感标准", "taste": "味道标准", "state": "状态标准"},
               "perServingKcal": 数值,
@@ -293,16 +352,131 @@ struct OpenAICompatibleAIService: AIServiceProtocol {
 
     func parseRecipeText(_ rawText: String) async throws -> RecipeSnapshot {
         let config = try requireConfig()
+        let systemPrompt = Self.sopSystemPrompt(modeInstruction: "无论用户输入的是口语语音转写、松散菜谱文案，还是已有 SOP 模板，都请统一整理并量化为标准 SOP JSON 格式。")
+        let raw = try await sendChatRequest(
+            config: config,
+            model: config.textModel,
+            systemPrompt: systemPrompt,
+            userText: rawText,
+            imagesJPEGData: [],
+            temperature: 0.15,
+            maxTokens: 2600
+        )
+        let decoded = try decodeJSON(RawGeneratedRecipe.self, from: raw)
+        var snapshot = decoded.toSnapshot()
+        snapshot.source = .importedText
+        return snapshot
+    }
+
+    func optimizeRecipeSOP(_ recipe: RecipeSnapshot) async throws -> RecipeSnapshot {
+        let config = try requireConfig()
+        let systemPrompt = Self.sopSystemPrompt(modeInstruction: "请对下面这道已有菜谱做完整 SOP 规范化优化：精确拆分并命名每条食材的语义分组（区分主料、配菜辅料、肉类腌料、酱汁料汁、炒制调料、炒制用油、煮制底料、出锅点缀等），精确为每一步分配清晰阶段名（绝不留空），修正每条食材的 isPantrySeasoning 与 isOptional 标记，补全缺失的每条食材 estimatedKcal 与单份三大营养素，补全步骤计时 timerSeconds 与成品标准。保留原菜品的核心食材与风味，不随意增删主料。")
+
+        let currentSOP = LocalRecipeTextParser.formatAsSOP(recipe, servings: recipe.baseServings)
+        let raw = try await sendChatRequest(
+            config: config,
+            model: config.textModel,
+            systemPrompt: systemPrompt,
+            userText: currentSOP,
+            imagesJPEGData: [],
+            temperature: 0.15,
+            maxTokens: 2600
+        )
+        let decoded = try decodeJSON(RawGeneratedRecipe.self, from: raw)
+        var optimized = decoded.toSnapshot()
+        // Preserve original identity & user metadata
+        optimized.id = recipe.id
+        optimized.source = recipe.source
+        optimized.isFavorite = recipe.isFavorite
+        optimized.cookedCount = recipe.cookedCount
+        return optimized
+    }
+
+    func estimateRecipeNutrition(
+        title: String,
+        servings: Int,
+        ingredients: [RecipeIngredient]
+    ) async throws -> (ingredients: [RecipeIngredient], perServing: NutritionSnapshot) {
+        let config = try requireConfig()
         let systemPrompt = """
-        你是标准厨房 SOP 食谱结构化助手。无论用户输入的是口语语音转写、松散菜谱文案，还是已有 SOP 模板，都请统一整理并量化为标准 SOP JSON 格式。
+        你是中国食物成分表营养精算助手。根据菜谱名称、总份数与食材明细列表，按序号逐条估算该条食材实际用量对应的总热量 estimatedKcal（单位 kcal），并汇总计算「单人份」的总热量与三大营养素。
         规则：
+        1. 严禁因为特色食材（如干拉条子面、黄喉、碱水面、打抛叶、鱼露、小苏打等）不常见就填 0；食盐/清水/小苏打等确实无热量填 0，其余食材必须给出合理估算。
+        2. 严格区分干重与熟重（如干拉条子面 85g 约 295 kcal）。
+        3. 返回的 items 数量与 index 必须与输入一一对应。
+        严格只输出 JSON 对象：
+        {
+          "items": [
+            {"index": 0, "estimatedKcal": 数值}
+          ],
+          "perServingKcal": 数值,
+          "perServingProteinG": 数值,
+          "perServingCarbsG": 数值,
+          "perServingFatG": 数值
+        }
+        """
+
+        let lines = ingredients.enumerated().map { idx, ing in
+            let amt = ing.amount > 0 ? "\(ing.amount)\(ing.unit)" : "适量"
+            let note = (ing.note?.isEmpty == false) ? "（\(ing.note!)）" : ""
+            return "\(idx). \(ing.name) \(amt)\(note)"
+        }.joined(separator: "\n")
+
+        let userText = "菜名：\(title.isEmpty ? "未命名菜谱" : title)\n总份数：\(max(1, servings)) 份\n食材明细：\n\(lines)"
+        let raw = try await sendChatRequest(
+            config: config,
+            model: config.textModel,
+            systemPrompt: systemPrompt,
+            userText: userText,
+            imagesJPEGData: [],
+            temperature: 0.1,
+            maxTokens: 1200
+        )
+
+        struct RawNutriItem: Decodable {
+            let index: Int
+            let estimatedKcal: Double?
+        }
+        struct RawRecipeNutriResponse: Decodable {
+            let items: [RawNutriItem]?
+            let perServingKcal: Double?
+            let perServingProteinG: Double?
+            let perServingCarbsG: Double?
+            let perServingFatG: Double?
+        }
+
+        let decoded = try decodeJSON(RawRecipeNutriResponse.self, from: raw)
+        var updated = ingredients
+        for entry in (decoded.items ?? []) {
+            if entry.index >= 0 && entry.index < updated.count, let kcal = entry.estimatedKcal {
+                updated[entry.index].estimatedKcal = max(0, kcal.rounded())
+            }
+        }
+        let summedKcal = updated.reduce(0.0) { $0 + $1.estimatedKcal } / Double(max(1, servings))
+        let finalPerServingKcal = (decoded.perServingKcal ?? 0) > 0 ? decoded.perServingKcal!.rounded() : summedKcal.rounded()
+        let perServing = NutritionSnapshot(
+            kcal: max(0, finalPerServingKcal),
+            proteinG: max(0, (decoded.perServingProteinG ?? 0).rounded()),
+            carbsG: max(0, (decoded.perServingCarbsG ?? 0).rounded()),
+            fatG: max(0, (decoded.perServingFatG ?? 0).rounded())
+        )
+        return (updated, perServing)
+    }
+
+    private static func sopSystemPrompt(modeInstruction: String) -> String {
+        """
+        你是标准厨房 SOP 食谱结构化专家。\(modeInstruction)
+        强制规则：
         1. 像「小米辣4根，约12g」必须合并为一条食材：name="小米辣", amount=12, unit="g", note="4根"，严禁拆成两条。
         2. 像「熟米饭150—180g」取中间值 amount=165, unit="g", note="150-180g"。
-        3. 食材 group 仅使用：主料、辅料、腌料、炒制调料、酱汁。
-        4. 步骤 phase 优先使用：预处理、炒制（也可按做法使用 蒸制/炖煮/焖煮/烘烤/组装）。
-        5. 若原文已提供热量及营养数值，优先沿用原文并折算为单份；未提供则合理估算。
-        6. requiredCookwareCodes 仅使用：rice_cooker, steamer, wok, nonstick_pan, soup_pot, air_fryer, microwave, oven, induction, blender, health_pot, no_cook。
-        严格只输出 JSON 对象：
+        3. 【食材分组 group 必填且语义清晰】请根据实际烹饪用途细分，例如：主料、配菜辅料、肉类腌料、酱汁料汁、炒制调料、炒制用油、煮面汤底、出锅点缀。例如给牛肉腌制用的生抽/淀粉/小苏打放「肉类腌料」，提前混匀的炒面汁/碗汁放「酱汁料汁」，同一调料若既用于腌肉又用于炒制请拆为两条各自归入对应分组。
+        4. 【isPantrySeasoning 严谨判断】仅对油、盐、糖、生抽、老抽、蚝油、醋、料酒、鱼露、淀粉、小苏打、胡椒、孜然等常备基础调味品设为 true；严禁把肉类、鱼虾、蛋、豆腐、蔬菜、面条、米饭等主辅料设为 true。
+        5. 【isOptional】仅对不放也能做的点缀配料（如香菜、葱花、白芝麻、可选配菜）设为 true。
+        6. 【每条食材 estimatedKcal 必填】按该条食材实际用量计算热量千卡（含干拉条子面等特色食材，区分干重熟重；仅盐/水/小苏打等零热量填 0）。
+        7. 【每步 phase 必填且不可留空】按实际流程归类为简洁中文阶段名，例如：备菜切配、腌制上浆、调制料汁、焯水煮面、炒制、煎制、蒸制、炖煮、焖煮、烘烤、收汁出锅、组装。
+        8. 【热量及营养】若原文已明确给出热量及三大营养素且与食材一致，优先沿用并折算为单份；否则按食材明细精确汇总单份数值。
+        9. requiredCookwareCodes 仅使用：rice_cooker, steamer, wok, nonstick_pan, soup_pot, air_fryer, microwave, oven, induction, blender, health_pot, no_cook。
+        严格只输出 JSON 对象，不要包含任何多余文字：
         {
           "title": "菜品名称",
           "summary": "一句简短亮点",
@@ -313,10 +487,10 @@ struct OpenAICompatibleAIService: AIServiceProtocol {
           "includesInstantFood": true或false,
           "requiredCookwareCodes": ["wok"],
           "ingredients": [
-            {"name": "食材名", "amount": 数值, "unit": "g|ml|个|勺|袋|适量", "group": "主料|辅料|腌料|炒制调料|酱汁", "note": "可选备注如4根或150-180g", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 数值}
+            {"name": "食材名", "amount": 数值, "unit": "g|ml|个|勺|袋|适量", "group": "主料|配菜辅料|肉类腌料|酱汁料汁|炒制调料|炒制用油|出锅点缀", "note": "可选备注如4根或150-180g", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 数值}
           ],
           "steps": [
-            {"index": 1, "phase": "预处理|炒制", "instruction": "具体可执行的切制/火候/时间描述", "timerSeconds": 秒数或null}
+            {"index": 1, "phase": "备菜切配|腌制上浆|调制料汁|焯水煮面|炒制|收汁出锅", "instruction": "具体可执行的切制/火候/时间描述", "timerSeconds": 秒数或null}
           ],
           "qualityStandards": {
             "color": "色泽标准",
@@ -330,19 +504,6 @@ struct OpenAICompatibleAIService: AIServiceProtocol {
           "perServingFatG": 数值
         }
         """
-        let raw = try await sendChatRequest(
-            config: config,
-            model: config.textModel,
-            systemPrompt: systemPrompt,
-            userText: rawText,
-            imagesJPEGData: [],
-            temperature: 0.1,
-            maxTokens: 1600
-        )
-        let decoded = try decodeJSON(RawGeneratedRecipe.self, from: raw)
-        var snapshot = decoded.toSnapshot()
-        snapshot.source = .importedText
-        return snapshot
     }
 
     private func requireConfig() throws -> AIConfiguration {

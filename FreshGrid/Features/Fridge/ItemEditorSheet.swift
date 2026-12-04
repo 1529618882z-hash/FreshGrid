@@ -40,6 +40,7 @@ struct ItemEditorSheet: View {
     @State private var pendingRecalcDays: Int? = nil
     @State private var showRecalcAlert = false
     @State private var isEstimatingAIExpiry = false
+    @State private var isEstimatingAINutrition = false
     @State private var aiErrorMessage: String? = nil
 
     @State private var nutritionBasis: NutritionBasis = .per100g
@@ -466,36 +467,57 @@ struct ItemEditorSheet: View {
 
     private var nutritionSection: some View {
         Section {
-            HStack(spacing: 8) {
-                PhotosPicker(selection: $ocrPhotoItem, matching: .images) {
-                    Label("离线扫营养表", systemImage: "text.viewfinder")
-                        .font(.caption.weight(.medium))
-                }
-                .buttonStyle(.bordered)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    if container.currentAIConfiguration().isConfigured {
+                        Button {
+                            Task { await estimateNutritionWithAI() }
+                        } label: {
+                            if isEstimatingAINutrition {
+                                HStack(spacing: 4) {
+                                    ProgressView().controlSize(.mini)
+                                    Text("查询中")
+                                }
+                                .font(.caption.weight(.semibold))
+                            } else {
+                                Label("AI 查热量", systemImage: "sparkles")
+                                    .font(.caption.weight(.semibold))
+                            }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(Color.appAccent)
+                        .disabled(isEstimatingAINutrition || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
 
-                if CameraImagePicker.isCameraAvailable {
-                    Button {
-                        showOCRCamera = true
-                    } label: {
-                        Label("拍营养表", systemImage: "camera.viewfinder")
+                    PhotosPicker(selection: $ocrPhotoItem, matching: .images) {
+                        Label("离线扫营养表", systemImage: "text.viewfinder")
                             .font(.caption.weight(.medium))
                     }
                     .buttonStyle(.bordered)
-                }
 
-                Spacer()
-
-                if isRunningOCR {
-                    ProgressView().controlSize(.small)
-                } else if hasManualNutritionOverride,
-                          ShelfLifeCalculator.matchRule(name: name, categoryTag: nil, rules: container.shelfLifeRules) != nil {
-                    Button("恢复参考值") {
-                        hasManualNutritionOverride = false
-                        applyRuleSuggestion(forName: name, syncNutrition: true, syncCategory: false)
+                    if CameraImagePicker.isCameraAvailable {
+                        Button {
+                            showOCRCamera = true
+                        } label: {
+                            Label("拍营养表", systemImage: "camera.viewfinder")
+                                .font(.caption.weight(.medium))
+                        }
+                        .buttonStyle(.bordered)
                     }
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(Color.appAccent)
+
+                    if isRunningOCR {
+                        ProgressView().controlSize(.small)
+                    } else if hasManualNutritionOverride,
+                              ShelfLifeCalculator.matchRule(name: name, categoryTag: nil, rules: container.shelfLifeRules) != nil {
+                        Button("恢复参考值") {
+                            hasManualNutritionOverride = false
+                            applyRuleSuggestion(forName: name, syncNutrition: true, syncCategory: false)
+                        }
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color.appAccent)
+                    }
                 }
+                .padding(.vertical, 2)
             }
 
             if let ocrNotice {
@@ -853,6 +875,44 @@ struct ItemEditorSheet: View {
             hasExpiryDate = true
             setAutoExpiryDate(ShelfLifeCalculator.suggestedExpiryDate(days: days), source: .aiEstimate)
             suggestedDaysNote = "AI 估算建议保存 \(days) 天"
+        } catch {
+            aiErrorMessage = error.localizedDescription
+        }
+    }
+
+    private func estimateNutritionWithAI() async {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        isEstimatingAINutrition = true
+        defer { isEstimatingAINutrition = false }
+        do {
+            let info = try await container.aiService.estimateFoodNutrition(
+                name: trimmed,
+                foodGroup: foodGroup,
+                zoneType: selectedZone?.zoneType ?? .chilled,
+                isOpened: isOpened
+            )
+            nutritionBasis = info.basis
+            setAutoNutritionTexts(
+                kcal: info.nutrition.kcal,
+                protein: info.nutrition.proteinG,
+                carbs: info.nutrition.carbsG,
+                fat: info.nutrition.fatG
+            )
+            hasManualNutritionOverride = true
+            if seed.editingItem == nil && matchedRuleName == nil {
+                isApplyingRuleGroup = true
+                foodGroup = info.suggestedFoodGroup
+                itemKind = info.suggestedFoodGroup.itemKind
+                Task { @MainActor in isApplyingRuleGroup = false }
+            }
+            if let days = info.suggestedShelfLifeDays, days > 0, expirySource == .ruleTable {
+                hasExpiryDate = true
+                setAutoExpiryDate(ShelfLifeCalculator.suggestedExpiryDate(days: days), source: .aiEstimate)
+                suggestedDaysNote = "AI 估算建议保存 \(days) 天"
+            }
+            let noteSuffix = (info.note?.isEmpty == false) ? "（\(info.note!)）" : ""
+            ocrNotice = "AI 已估算\(info.basis.title)营养：\(Int(info.nutrition.kcal.rounded())) kcal\(noteSuffix)"
         } catch {
             aiErrorMessage = error.localizedDescription
         }

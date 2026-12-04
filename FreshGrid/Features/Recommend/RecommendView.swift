@@ -235,12 +235,12 @@ struct RecommendView: View {
                 }
             }
 
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 Button {
                     showImportSheet = true
                 } label: {
-                    Label("导入文案转化", systemImage: "doc.text.magnifyingglass")
-                        .font(.subheadline.weight(.semibold))
+                    Label("导入转化", systemImage: "doc.text.magnifyingglass")
+                        .font(.footnote.weight(.semibold))
                         .frame(maxWidth: .infinity, minHeight: 40)
                 }
                 .buttonStyle(.borderedProminent)
@@ -250,10 +250,22 @@ struct RecommendView: View {
                     editorSeed = RecipeEditorSeed(recipe: nil, isEditingExisting: false)
                 } label: {
                     Label("手动新建", systemImage: "square.and.pencil")
-                        .font(.subheadline.weight(.medium))
+                        .font(.footnote.weight(.medium))
                         .frame(maxWidth: .infinity, minHeight: 40)
                 }
                 .buttonStyle(.bordered)
+
+                if hasAIConfig {
+                    Button {
+                        Task { await generateWithAI() }
+                    } label: {
+                        Label("AI 推荐", systemImage: "sparkles")
+                            .font(.footnote.weight(.medium))
+                            .frame(maxWidth: .infinity, minHeight: 40)
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(isGeneratingAI)
+                }
             }
         }
         .appContentCard(cornerRadius: AppRadius.zoneCard, padding: 14)

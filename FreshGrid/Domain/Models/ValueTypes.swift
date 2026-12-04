@@ -141,6 +141,18 @@ struct RecipeQualityStandards: Codable, Hashable, Sendable {
         self.state = state
     }
 
+    enum CodingKeys: String, CodingKey {
+        case color, texture, taste, state
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.color = (try? container.decodeIfPresent(String.self, forKey: .color)) ?? ""
+        self.texture = (try? container.decodeIfPresent(String.self, forKey: .texture)) ?? ""
+        self.taste = (try? container.decodeIfPresent(String.self, forKey: .taste)) ?? ""
+        self.state = (try? container.decodeIfPresent(String.self, forKey: .state)) ?? ""
+    }
+
     var isEmpty: Bool {
         color.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && texture.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -447,6 +459,14 @@ struct BarcodeLookupOutcome: Hashable, Sendable {
     var barcode: String
     var result: BarcodeLookupResult?
     var traces: [BarcodeSourceTrace]
+}
+
+struct EstimatedFoodInfo: Hashable, Sendable {
+    var nutrition: NutritionSnapshot
+    var basis: NutritionBasis
+    var suggestedFoodGroup: FoodCategoryGroup
+    var suggestedShelfLifeDays: Int?
+    var note: String?
 }
 
 enum JSONStringCodec {

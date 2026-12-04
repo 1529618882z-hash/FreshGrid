@@ -70,6 +70,7 @@ protocol OpenFoodFactsServiceProtocol: Sendable {
 protocol AIServiceProtocol: Sendable {
     func testConnection() async throws -> (latencyMs: Int, model: String)
     func estimateShelfLifeDays(name: String, itemKind: InventoryItemKind, zoneType: StorageZoneType, isOpened: Bool) async throws -> Int
+    func estimateFoodNutrition(name: String, foodGroup: FoodCategoryGroup, zoneType: StorageZoneType, isOpened: Bool) async throws -> EstimatedFoodInfo
     func recognizeItems(imagesJPEGData: [Data], barcodeHint: String?) async throws -> [RecognizedItemDraft]
     func parseReceipt(imagesJPEGData: [Data]) async throws -> (merchant: String?, items: [RecognizedItemDraft])
     func recommendRecipes(
@@ -79,6 +80,12 @@ protocol AIServiceProtocol: Sendable {
         remainingDailyBudget: NutritionSnapshot?
     ) async throws -> [RecipeSnapshot]
     func parseRecipeText(_ rawText: String) async throws -> RecipeSnapshot
+    func optimizeRecipeSOP(_ recipe: RecipeSnapshot) async throws -> RecipeSnapshot
+    func estimateRecipeNutrition(
+        title: String,
+        servings: Int,
+        ingredients: [RecipeIngredient]
+    ) async throws -> (ingredients: [RecipeIngredient], perServing: NutritionSnapshot)
 }
 
 protocol CutoutServiceProtocol: Sendable {

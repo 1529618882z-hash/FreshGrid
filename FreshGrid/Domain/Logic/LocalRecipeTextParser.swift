@@ -243,7 +243,12 @@ enum LocalRecipeTextParser {
             let cleaned = stripStepPrefix(entry.line)
             guard !cleaned.isEmpty else { return nil }
             let timer = extractTimerSeconds(from: cleaned)
-            let phaseLabel = (entry.phase == "步骤" || entry.phase == "做法") ? nil : entry.phase
+            let phaseLabel: String
+            if entry.phase == "步骤" || entry.phase == "做法" {
+                phaseLabel = inferStepPhase(from: cleaned)
+            } else {
+                phaseLabel = entry.phase
+            }
             return RecipeStep(index: idx + 1, phase: phaseLabel, instruction: cleaned, timerSeconds: timer)
         }
 
@@ -371,6 +376,74 @@ enum LocalRecipeTextParser {
             map[key, default: []].append(step)
         }
         return order.map { ($0, map[$0] ?? []) }
+    }
+
+    static func inferStepPhase(from instruction: String) -> String {
+        let text = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return "烹饪" }
+
+        let activeStirFryVerbs = ["翻炒", "爆香", "热锅", "炒锅", "下锅", "滑炒", "煸炒", "锅烧热"]
+        let hasActiveStirFry = activeStirFryVerbs.contains(where: { text.contains($0) })
+
+        let sauceNouns = ["料汁", "酱汁", "碗汁", "调味汁", "蘸料", "调汁", "拌面汁", "炒面汁"]
+        let mixVerbs = ["混合", "调匀", "拌匀", "搅匀", "搅散", "调成"]
+        if sauceNouns.contains(where: { text.contains($0) })
+            && mixVerbs.contains(where: { text.contains($0) })
+            && !hasActiveStirFry
+            && !text.contains("倒入") {
+            return "调制料汁"
+        }
+
+        let marinadeKeywords = ["腌制", "腌", "上浆", "抓匀", "静置", "抓拌", "锁水", "小苏打", "嫩肉"]
+        if marinadeKeywords.contains(where: { text.contains($0) }) && !hasActiveStirFry {
+            return "腌制上浆"
+        }
+
+        let boilKeywords = ["煮面", "焯水", "飞水", "水烧开", "水开后", "沸水", "烧开水", "过凉", "过冷水", "烫熟", "煮熟", "煮沸"]
+        if boilKeywords.contains(where: { text.contains($0) }) && !hasActiveStirFry {
+            return "焯水煮面"
+        }
+
+        if ["上汽", "隔水蒸", "蒸锅", "电蒸锅", "蒸制", "蒸熟"].contains(where: { text.contains($0) }) {
+            return "蒸制"
+        }
+        if ["焖煮", "焖饭", "电饭煲", "电饭锅", "加盖焖", "小火焖", "焖"].contains(where: { text.contains($0) }) {
+            return "焖煮"
+        }
+        if ["炖煮", "小火炖", "慢炖", "砂锅", "煲汤", "炖"].contains(where: { text.contains($0) }) {
+            return "炖煮"
+        }
+        if ["烤箱", "空气炸锅", "炸锅", "烘烤", "上下火", "烤至", "烤"].contains(where: { text.contains($0) }) {
+            return "烘烤"
+        }
+        if ["平底锅", "香煎", "干煎", "煎至", "两面微焦", "煎熟", "煎"].contains(where: { text.contains($0) }) {
+            return "煎制"
+        }
+
+        let finishStrongKeywords = ["收汁", "关火", "装盘", "摆盘", "撒葱花", "撒上葱花", "撒芝麻", "即可食用", "淋香油"]
+        if finishStrongKeywords.contains(where: { text.contains($0) })
+            && !["热锅", "爆香", "烧热"].contains(where: { text.contains($0) }) {
+            return "收汁出锅"
+        }
+
+        if hasActiveStirFry || ["炒出", "炒熟", "炒香", "中大火", "大火炒", "倒油", "炒"].contains(where: { text.contains($0) }) {
+            return "炒制"
+        }
+
+        let prepKeywords = ["切", "洗", "浸泡", "泡发", "剥", "刮", "拍碎", "捣碎", "打散", "沥干", "控干", "撕", "去皮", "去骨", "去籽", "改刀", "备用"]
+        if prepKeywords.contains(where: { text.contains($0) }) {
+            return "备菜切配"
+        }
+
+        if ["铺在", "浇在", "盖在", "拌匀", "组装", "盛米饭"].contains(where: { text.contains($0) }) {
+            return "组装"
+        }
+
+        if text.contains("出锅") || text.contains("盛出") {
+            return "收汁出锅"
+        }
+
+        return "烹饪"
     }
 
     // MARK: - Nutrition Estimation
