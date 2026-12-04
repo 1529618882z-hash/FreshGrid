@@ -4862,5 +4862,83 @@
     "defaultCarbsPer100g": 12.0,
     "defaultFatPer100g": 6.0,
     "defaultUnitHint": "g"
+  },
+  {
+    "categoryTag": "fishSauce",
+    "displayName": "鱼露",
+    "keywords": [
+      "鱼露",
+      "虾油",
+      "泰式鱼露",
+      "越南鱼露"
+    ],
+    "defaultKind": "condiment",
+    "foodGroup": "condiment",
+    "chilledUnopened": 730,
+    "chilledOpened": 240,
+    "softFreezeUnopened": 730,
+    "softFreezeOpened": 240,
+    "frozenUnopened": 365,
+    "frozenOpened": 180,
+    "pantryUnopened": 730,
+    "pantryOpened": 180,
+    "defaultKcalPer100g": 35,
+    "defaultProteinPer100g": 5.1,
+    "defaultCarbsPer100g": 3.6,
+    "defaultFatPer100g": 0.0,
+    "defaultUnitHint": "ml"
+  },
+  {
+    "categoryTag": "thaiBasil",
+    "displayName": "打抛叶罗勒",
+    "keywords": [
+      "打抛叶",
+      "金不换",
+      "罗勒",
+      "九层塔",
+      "圣罗勒",
+      "甜罗勒"
+    ],
+    "defaultKind": "fresh",
+    "foodGroup": "vegetable",
+    "chilledUnopened": 4,
+    "chilledOpened": 2,
+    "softFreezeUnopened": 5,
+    "softFreezeOpened": 3,
+    "frozenUnopened": 60,
+    "frozenOpened": 30,
+    "pantryUnopened": 1,
+    "pantryOpened": 1,
+    "defaultKcalPer100g": 23,
+    "defaultProteinPer100g": 3.2,
+    "defaultCarbsPer100g": 2.7,
+    "defaultFatPer100g": 0.6,
+    "defaultUnitHint": "g"
+  },
+  {
+    "categoryTag": "beautyPepper",
+    "displayName": "美人椒",
+    "keywords": [
+      "美人椒",
+      "红尖椒",
+      "二荆条",
+      "红线椒"
+    ],
+    "defaultKind": "fresh",
+    "foodGroup": "vegetable",
+    "chilledUnopened": 10,
+    "chilledOpened": 4,
+    "softFreezeUnopened": 12,
+    "softFreezeOpened": 5,
+    "frozenUnopened": 120,
+    "frozenOpened": 60,
+    "pantryUnopened": 4,
+    "pantryOpened": 2,
+    "defaultKcalPer100g": 32,
+    "defaultProteinPer100g": 1.3,
+    "defaultCarbsPer100g": 7.1,
+    "defaultFatPer100g": 0.3,
+    "defaultUnitHint": "g",
+    "gramsPerPiece": 15
   }
 ]

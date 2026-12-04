@@ -1,6 +1,171 @@
 import Foundation
 
+struct InventoryMatchHit: Hashable, Sendable {
+    var item: InventoryItemSnapshot
+    var isFlexible: Bool
+}
+
 enum RecipeMatcher {
+    /// Prep, grade, freshness, and cooking-role modifiers stripped before flexible core comparison.
+    private static let strippablePrefixes: [String] = [
+        "去皮去骨", "去骨去皮", "特级初榨", "去虾线", "可生食", "零添加", "炒制用", "腌制用",
+        "烹饪用", "凉拌用", "煎制用", "炖煮用", "带皮", "带骨", "去皮", "去骨", "剔骨", "无骨",
+        "无刺", "去籽", "去蒂", "去核", "去壳", "去根", "去筋", "洗净", "沥干", "新鲜", "冷鲜",
+        "冰鲜", "冷冻", "速冻", "解冻", "原切", "精品", "农家", "有机", "散养", "薄盐", "低钠",
+        "低脂", "脱脂", "全脂", "无糖", "特级", "即食", "整颗", "整个", "手撕", "鲜嫩", "切块",
+        "切片", "切丁", "切丝", "切碎", "广式", "川味", "日式", "韩式", "泰式", "五常", "东北",
+        "熟", "生", "鲜", "嫩", "老", "纯", "大", "小"
+    ]
+
+    /// Cut suffixes trimmed when the remaining base name still has at least 2 characters.
+    private static let cutSuffixes: [String] = [
+        "绞肉", "肉馅", "肉末", "肉丁", "肉丝", "肉片", "肉块",
+        "丁", "丝", "片", "块", "末", "蓉", "泥", "段", "圈", "条", "碎", "粒", "瓣", "头", "馅", "柳", "卷"
+    ]
+
+    /// Strict synonym canonicalization (treated as exact matches, e.g. 西红柿 == 番茄).
+    private static let exactAliases: [String: String] = [
+        "西红柿": "番茄",
+        "马铃薯": "土豆",
+        "洋芋": "土豆",
+        "西蓝花": "西兰花",
+        "绿菜花": "西兰花",
+        "花椰菜": "菜花",
+        "小葱": "葱",
+        "香葱": "葱",
+        "葱花": "葱",
+        "葱段": "葱",
+        "大蒜": "蒜",
+        "蒜瓣": "蒜",
+        "蒜头": "蒜",
+        "蒜末": "蒜",
+        "蒜片": "蒜",
+        "独头蒜": "蒜",
+        "生姜": "姜",
+        "姜片": "姜",
+        "姜丝": "姜",
+        "姜末": "姜",
+        "老姜": "姜",
+        "嫩姜": "姜",
+        "食盐": "盐",
+        "海盐": "盐",
+        "白砂糖": "白糖",
+        "细砂糖": "白糖",
+        "绵白糖": "白糖",
+        "生粉": "淀粉",
+        "玉米淀粉": "淀粉",
+        "炒制用油": "食用油",
+        "腌制用油": "食用油",
+        "底油": "食用油",
+        "炒菜油": "食用油",
+        "色拉油": "食用油",
+        "植物油": "食用油",
+        "辣白菜": "泡菜",
+        "韩式泡菜": "泡菜",
+        "卷心菜": "包菜",
+        "圆白菜": "包菜"
+    ]
+
+    /// Flexible culinary equivalence groups (treated as `.substitute` when literal cores differ).
+    private static let flexibleGroups: [[String]] = [
+        ["鸡腿肉", "鸡腿", "琵琶腿", "鸡全腿", "鸡上腿", "鸡排"],
+        ["鸡胸肉", "鸡胸", "鸡脯肉", "鸡小胸", "即食鸡胸"],
+        ["鸡翅中", "鸡翅", "鸡翅根"],
+        ["牛里脊", "牛柳", "菲力", "瘦牛肉", "牛腱", "牛肉", "牛排", "牛肉末", "肥牛"],
+        ["猪里脊", "猪柳", "猪瘦肉", "瘦肉", "猪肉", "猪梅花", "梅花肉", "猪肉馅", "猪肉末", "肉末", "肉馅", "前腿肉", "后腿肉"],
+        ["羊肉", "羊肉卷", "羊腿肉", "羊排", "肥羊"],
+        ["食用油", "花生油", "菜籽油", "玉米油", "大豆油", "葵花籽油", "橄榄油", "调和油", "牛油果油", "油"],
+        ["生抽", "酱油", "味极鲜", "一品鲜", "蒸鱼豉油"],
+        ["老抽", "红烧酱油", "草菇老抽"],
+        ["陈醋", "香醋", "米醋", "白醋", "食醋"],
+        ["料酒", "花雕酒", "黄酒", "味淋", "米酒"],
+        ["白糖", "冰糖", "红糖", "代糖", "糖"],
+        ["淀粉", "土豆淀粉", "红薯淀粉", "太白粉"],
+        ["打抛叶", "金不换", "罗勒", "九层塔", "圣罗勒"],
+        ["美人椒", "红椒", "红尖椒", "线椒", "二荆条", "小米辣", "小米椒", "青椒", "尖椒", "螺丝椒", "彩椒", "辣椒"],
+        ["番茄", "圣女果", "小番茄", "千禧果"],
+        ["青菜", "小白菜", "上海青", "油菜", "鸡毛菜", "菜心"],
+        ["生菜", "油麦菜", "罗马生菜", "球生菜", "奶油生菜"],
+        ["娃娃菜", "大白菜", "白菜"],
+        ["米饭", "熟米饭", "隔夜饭", "即食米饭", "大米", "丝苗米", "珍珠米", "香米", "糙米"],
+        ["巴沙鱼", "龙利鱼", "鳕鱼", "鲈鱼", "黑鱼", "鱼"],
+        ["虾仁", "基围虾", "白虾", "大虾", "青虾", "黑虎虾", "虾"],
+        ["嫩豆腐", "内酯豆腐", "绢豆腐", "老豆腐", "北豆腐", "豆腐"],
+        ["香菇", "口蘑", "杏鲍菇", "平菇", "蟹味菇", "白玉菇", "海鲜菇"],
+        ["牛奶", "纯牛奶", "鲜牛奶", "鲜奶", "脱脂牛奶", "低脂牛奶"],
+        ["酸奶", "希腊酸奶", "无糖酸奶", "发酵乳"],
+        ["鸡蛋", "土鸡蛋", "草鸡蛋", "鸭蛋"],
+        ["芝士", "芝士片", "马苏里拉", "奶酪", "切达"],
+        ["火腿", "火腿肠", "午餐肉", "培根", "烤肠"],
+        ["吐司", "全麦吐司", "白吐司", "面包", "贝果"],
+        ["挂面", "荞麦面", "全麦面", "拉面", "鲜面条", "乌冬面"],
+        ["蚝油", "鲍鱼汁"],
+        ["鱼露", "虾油"],
+        ["香油", "芝麻油"],
+        ["黑胡椒", "白胡椒", "胡椒粉", "胡椒"]
+    ]
+
+    static func expandAlternatives(_ raw: String) -> [String] {
+        let cleaned = raw
+            .replacingOccurrences(of: #"[（(][^）)]*[）)]"#, with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let parts = cleaned
+            .replacingOccurrences(of: "或者", with: "或")
+            .components(separatedBy: CharacterSet(charactersIn: "或/|"))
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        return parts.isEmpty ? [cleaned] : parts
+    }
+
+    static func canonicalCore(_ raw: String) -> String {
+        var value = raw
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .replacingOccurrences(of: " ", with: "")
+            .replacingOccurrences(of: #"[（(][^）)]*[）)]"#, with: "", options: .regularExpression)
+
+        if let direct = exactAliases[value] {
+            return direct
+        }
+
+        // Iteratively strip prep/freshness/cooking-role prefixes while preserving at least 2 chars
+        var changed = true
+        while changed {
+            changed = false
+            for prefix in strippablePrefixes {
+                if value.hasPrefix(prefix), value.count - prefix.count >= 2 {
+                    value = String(value.dropFirst(prefix.count))
+                    changed = true
+                    break
+                }
+            }
+        }
+
+        if let aliased = exactAliases[value] {
+            return aliased
+        }
+
+        // Trim single cooking-cut suffix if remaining base stays meaningful
+        for suffix in cutSuffixes {
+            if value.hasSuffix(suffix) {
+                let stem = String(value.dropLast(suffix.count))
+                if suffix.hasPrefix("肉") && stem.count >= 1 {
+                    value = stem + "肉"
+                    break
+                }
+                if stem.count >= 2 {
+                    value = stem
+                    break
+                }
+            }
+        }
+
+        if let aliased = exactAliases[value] {
+            return aliased
+        }
+        return value
+    }
+
     static func match(
         recipes: [RecipeSnapshot],
         inventory: [InventoryItemSnapshot],
@@ -12,7 +177,6 @@ enum RecipeMatcher {
 
         var candidates: [RecipeMatchResult] = []
         for recipe in recipes {
-            // Hard cookware filter
             let missingCookware = recipe.requiredCookwareCodes.filter { !ownedCookwareCodes.contains($0) }
             if filter.restrictToOwnedCookware && !ownedCookwareCodes.isEmpty && !missingCookware.isEmpty {
                 continue
@@ -22,23 +186,15 @@ enum RecipeMatcher {
                     continue
                 }
             }
-
-            // Prep time limit
             if filter.maxPrepMinutes != .unlimited && recipe.prepMinutes > filter.maxPrepMinutes.rawValue {
                 continue
             }
-
-            // Flavor filter
             if filter.flavor != .any && !recipe.flavorTags.contains(filter.flavor.rawValue) {
                 continue
             }
-
-            // Diet goal filter
             if let goal = filter.goal, !recipe.goalTags.contains(goal.title) {
                 continue
             }
-
-            // Meal style filter
             switch filter.mealStyle {
             case .any:
                 break
@@ -53,14 +209,11 @@ enum RecipeMatcher {
                     continue
                 }
             }
-
-            // Optional calorie cap
             if let maxKcal = filter.maxKcalPerServing, recipe.perServingNutrition.kcal > maxKcal + 80 {
                 continue
             }
 
-            let evaluation = evaluate(recipe: recipe, availableItems: availableItems, missingCookware: missingCookware)
-            candidates.append(evaluation)
+            candidates.append(evaluate(recipe: recipe, availableItems: availableItems, missingCookware: missingCookware))
         }
 
         if filter.strategy == .randomNoInventory {
@@ -93,16 +246,18 @@ enum RecipeMatcher {
         var matched: [String] = []
         var expiringMatched: [String] = []
         var missing: [String] = []
+        var weightedMatched = 0.0
         var urgencyBoost = 0.0
 
         for ingredient in requiredMains {
-            if let item = bestMatchingInventoryItem(for: ingredient.name, in: availableItems) {
+            if let hit = bestMatch(for: ingredient.name, in: availableItems) {
                 matched.append(ingredient.name)
-                if item.urgency == .urgent {
-                    expiringMatched.append(item.name)
+                weightedMatched += hit.isFlexible ? 0.9 : 1.0
+                if hit.item.urgency == .urgent {
+                    expiringMatched.append(hit.item.name)
                     urgencyBoost += 0.6
-                } else if item.urgency == .soon {
-                    expiringMatched.append(item.name)
+                } else if hit.item.urgency == .soon {
+                    expiringMatched.append(hit.item.name)
                     urgencyBoost += 0.35
                 }
             } else {
@@ -111,7 +266,8 @@ enum RecipeMatcher {
         }
 
         let ratio: Double = requiredMains.isEmpty ? 1.0 : Double(matched.count) / Double(requiredMains.count)
-        let score = 0.7 * ratio + 0.3 * min(1.0, urgencyBoost)
+        let weightedRatio: Double = requiredMains.isEmpty ? 1.0 : weightedMatched / Double(requiredMains.count)
+        let score = 0.7 * weightedRatio + 0.3 * min(1.0, urgencyBoost)
 
         let reason: String
         if let custom = recipe.matchReason, !custom.isEmpty {
@@ -122,7 +278,7 @@ enum RecipeMatcher {
         } else if !matched.isEmpty {
             reason = "主料命中 \(matched.count)/\(requiredMains.count) 项，耗时 \(recipe.prepMinutes) 分钟"
         } else {
-            reason = "灵感推荐，耗时 \(recipe.prepMinutes) 分钟"
+            reason = "耗时 \(recipe.prepMinutes) 分钟"
         }
 
         return RecipeMatchResult(
@@ -142,8 +298,12 @@ enum RecipeMatcher {
         inventory: [InventoryItemSnapshot]
     ) -> IngredientStockMatchState {
         let available = inventory.filter(\.isAvailableForCooking)
-        guard let item = bestMatchingInventoryItem(for: ingredient.name, in: available) else {
+        guard let hit = bestMatch(for: ingredient.name, in: available) else {
             return .missing
+        }
+        let item = hit.item
+        if hit.isFlexible {
+            return .substitute(itemName: item.name, daysLeft: item.daysRemaining)
         }
         if let days = item.daysRemaining, days <= 3 {
             return .expiringSoon(itemName: item.name, daysLeft: days)
@@ -168,10 +328,11 @@ enum RecipeMatcher {
         var results: [DeductionCandidate] = []
 
         for ingredient in recipe.ingredients {
-            guard let item = bestMatchingInventoryItem(for: ingredient.name, in: available),
-                  !seenItemIds.contains(item.id) else {
+            guard let hit = bestMatch(for: ingredient.name, in: available),
+                  !seenItemIds.contains(hit.item.id) else {
                 continue
             }
+            let item = hit.item
             seenItemIds.insert(item.id)
 
             let scaledAmount = ingredient.amount * scale
@@ -200,6 +361,7 @@ enum RecipeMatcher {
                     itemId: item.id,
                     itemName: item.name,
                     ingredientName: ingredient.name,
+                    isFlexibleMatch: hit.isFlexible,
                     measureMode: item.measureMode,
                     currentQuantity: item.quantity,
                     unit: item.unit,
@@ -219,21 +381,82 @@ enum RecipeMatcher {
         for ingredientName: String,
         in items: [InventoryItemSnapshot]
     ) -> InventoryItemSnapshot? {
-        let target = normalizeName(ingredientName)
-        guard !target.isEmpty else { return nil }
+        bestMatch(for: ingredientName, in: items)?.item
+    }
 
-        let matched = items.filter { item in
-            let itemName = normalizeName(item.name)
-            return itemName == target || itemName.contains(target) || target.contains(itemName)
+    /// Multi-tier flexible culinary matcher:
+    /// Tier 0: Exact literal or strict alias match (e.g. 西红柿 == 番茄, 去皮鸡腿肉 == 鸡腿肉 when exact core equal)
+    /// Tier 1: Core containment after stripping prep & cut modifiers (e.g. 去皮去骨鸡腿肉 -> 鸡腿肉 matches 鸡腿)
+    /// Tier 2: Equivalence substitution group (e.g. 炒制用油 -> 花生油, 打抛叶或金不换 -> 罗勒)
+    static func bestMatch(
+        for ingredientName: String,
+        in items: [InventoryItemSnapshot]
+    ) -> InventoryMatchHit? {
+        let alternatives = expandAlternatives(ingredientName)
+        guard !alternatives.isEmpty else { return nil }
+
+        var scored: [(item: InventoryItemSnapshot, tier: Int, isFlexible: Bool)] = []
+
+        for item in items {
+            let rawItem = item.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().replacingOccurrences(of: " ", with: "")
+            let itemCore = canonicalCore(item.name)
+            guard !itemCore.isEmpty else { continue }
+
+            var bestTierForItem: Int? = nil
+            var flexible = false
+
+            for alt in alternatives {
+                let rawAlt = alt.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().replacingOccurrences(of: " ", with: "")
+                let altCore = canonicalCore(alt)
+                guard !altCore.isEmpty else { continue }
+
+                if rawItem == rawAlt || itemCore == altCore {
+                    let needsLabel = (rawItem != rawAlt) && (exactAliases[rawAlt] != itemCore) && (exactAliases[rawItem] != altCore) && alternatives.count > 1
+                    bestTierForItem = 0
+                    flexible = needsLabel
+                    break
+                }
+
+                // Substring containment on canonical cores (avoid 1-char accidental hits like "肉" / "菜" / "油")
+                let minLen = min(itemCore.count, altCore.count)
+                if minLen >= 2 && (itemCore.contains(altCore) || altCore.contains(itemCore)) {
+                    if bestTierForItem == nil || 1 < bestTierForItem! {
+                        bestTierForItem = 1
+                        flexible = true
+                    }
+                    continue
+                }
+
+                // Equivalence group match
+                if sharesFlexibleGroup(altCore, itemCore) {
+                    if bestTierForItem == nil || 2 < bestTierForItem! {
+                        bestTierForItem = 2
+                        flexible = true
+                    }
+                }
+            }
+
+            if let tier = bestTierForItem {
+                scored.append((item, tier, flexible))
+            }
         }
 
-        // Prefer expiring soonest first so deduction uses oldest batch
-        return matched.sorted { lhs, rhs in
-            if lhs.urgency != rhs.urgency {
-                return lhs.urgency < rhs.urgency
-            }
-            return (lhs.expiryAt ?? .distantFuture) < (rhs.expiryAt ?? .distantFuture)
-        }.first
+        // Prefer tighter match tier first, then soonest expiry (consume oldest batch first)
+        return scored.sorted { lhs, rhs in
+            if lhs.tier != rhs.tier { return lhs.tier < rhs.tier }
+            if lhs.item.urgency != rhs.item.urgency { return lhs.item.urgency < rhs.item.urgency }
+            return (lhs.item.expiryAt ?? .distantFuture) < (rhs.item.expiryAt ?? .distantFuture)
+        }.first.map { InventoryMatchHit(item: $0.item, isFlexible: $0.isFlexible) }
+    }
+
+    private static func sharesFlexibleGroup(_ a: String, _ b: String) -> Bool {
+        for group in flexibleGroups {
+            let hasA = group.contains(where: { token in token == a || (token.count >= 2 && a.contains(token)) })
+            if !hasA { continue }
+            let hasB = group.contains(where: { token in token == b || (token.count >= 2 && b.contains(token)) })
+            if hasB { return true }
+        }
+        return false
     }
 
     static func convertAmount(
@@ -249,28 +472,6 @@ enum RecipeMatcher {
         case (.liter, .milliliter): return amount * 1000.0
         default: return amount
         }
-    }
-
-    private static func normalizeName(_ raw: String) -> String {
-        let aliases: [String: String] = [
-            "西红柿": "番茄",
-            "马铃薯": "土豆",
-            "洋芋": "土豆",
-            "花椰菜": "西兰花",
-            "小葱": "葱",
-            "香葱": "葱",
-            "大蒜": "蒜",
-            "蒜瓣": "蒜",
-            "生姜": "姜"
-        ]
-        var value = raw
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .lowercased()
-            .replacingOccurrences(of: " ", with: "")
-        for (alias, canonical) in aliases {
-            value = value.replacingOccurrences(of: alias, with: canonical)
-        }
-        return value
     }
 }
 

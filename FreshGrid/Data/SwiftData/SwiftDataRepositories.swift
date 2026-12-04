@@ -431,6 +431,7 @@ final class SwiftDataRecipeRepository: RecipeRepositoryProtocol {
             requiredCookwareCodes: snapshot.requiredCookwareCodes,
             ingredients: snapshot.ingredients,
             steps: snapshot.steps,
+            qualityStandards: snapshot.qualityStandards,
             perServingNutrition: snapshot.perServingNutrition,
             isFavorite: favorite,
             cookedCount: snapshot.cookedCount
@@ -453,6 +454,7 @@ final class SwiftDataRecipeRepository: RecipeRepositoryProtocol {
             existing.requiredCookwareCodes = snapshot.requiredCookwareCodes
             existing.ingredients = snapshot.ingredients
             existing.steps = snapshot.steps
+            existing.qualityStandards = snapshot.qualityStandards
             existing.perServingKcal = max(0, snapshot.perServingNutrition.kcal)
             existing.perServingProteinG = max(0, snapshot.perServingNutrition.proteinG)
             existing.perServingCarbsG = max(0, snapshot.perServingNutrition.carbsG)

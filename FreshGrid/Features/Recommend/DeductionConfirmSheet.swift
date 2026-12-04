@@ -40,9 +40,9 @@ struct DeductionConfirmSheet: View {
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(candidate.itemName)
                                             .font(.body.weight(.semibold))
-                                        Text("对应食材：\(candidate.ingredientName)")
+                                        Text(candidate.isFlexibleMatch ? "灵活匹配：\(candidate.ingredientName) → \(candidate.itemName)" : "对应食材：\(candidate.ingredientName)")
                                             .font(.caption)
-                                            .foregroundStyle(.secondary)
+                                            .foregroundStyle(candidate.isFlexibleMatch ? Color.appAccent : Color.secondary)
                                     }
                                     Spacer()
                                 }

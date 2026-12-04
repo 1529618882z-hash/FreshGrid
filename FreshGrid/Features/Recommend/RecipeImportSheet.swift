@@ -10,29 +10,91 @@ struct RecipeImportSheet: View {
     @State private var rawText: String = ""
     @State private var isParsingAI = false
     @State private var errorMessage: String? = nil
+    @State private var copiedTemplateNotice = false
 
     private var hasAIConfig: Bool {
         container.currentAIConfiguration().isConfigured
     }
 
+    private let blankSOPTemplate = """
+    [菜品名称] SOP
+
+    份量：1份
+
+    主料：
+    [食材名称] [重量]g
+    炒制用油 [X]g
+
+    腌料：
+    [调料名称] [重量]g
+
+    炒制调料：
+    [调料名称] [重量]g
+
+    预处理：
+    1. [食材切制方式、大小及厚度]。
+    2. [腌制顺序、操作方式及腌制时间]。
+    3. [辅料处理与调味汁预混方式]。
+
+    炒制：
+    1. [锅具预热、火力及用油量]。
+    2. [食材下锅顺序、火力及炒制时间]。
+    3. [辅料与调味料加入时机及出锅条件]。
+
+    成品标准：
+    - 色泽：
+    - 口感：
+    - 味道：
+    - 状态：
+
+    热量及营养：
+    总热量：约[X]kcal
+    蛋白质：约[X]g
+    脂肪：约[X]g
+    碳水化合物：约[X]g
+    """
+
     private let sampleRecipeText = """
-    电饭煲嫩滑番茄牛肉焖饭
-    1人份，耗时约25分钟
+    黑椒蒜香鸡腿肉 SOP
 
-    食材：
-    大米 80g
-    牛里脊 120g
-    番茄 1个
-    口蘑 60g
-    生抽 1勺
-    蚝油 1小勺
-    黑胡椒 适量
+    份量：1份
 
-    步骤：
-    1. 牛里脊切薄片，加生抽、蚝油和黑胡椒抓匀腌制10分钟。
-    2. 大米淘洗入电饭煲，加水略少于平时煮饭量，铺上口蘑片和整颗划十字的番茄。
-    3. 按快煮键煮15分钟，开盖铺上牛肉片再焖5分钟。
-    4. 捣碎番茄拌匀即可开吃。
+    主料：
+    去皮去骨鸡腿肉 180g
+    口蘑 100g
+    炒制用油 8g
+
+    腌料：
+    生抽 10g
+    料酒 8g
+    黑胡椒 2g
+    玉米淀粉 5g
+
+    炒制调料：
+    蚝油 10g
+    蒜瓣 4瓣，约16g
+
+    预处理：
+    1. 鸡腿肉切2cm见方小块，口蘑切片，蒜瓣切末。
+    2. 鸡腿肉加腌料抓匀，腌制10分钟。
+
+    炒制：
+    1. 平底不粘锅中火预热，倒入8g食用油。
+    2. 下鸡腿肉煎4分钟至两面微焦盛出。
+    3. 倒入口蘑干煎3分钟出汁，下蒜末爆香。
+    4. 倒回鸡肉加蚝油大火翻炒1分钟收汁出锅。
+
+    成品标准：
+    - 色泽：鸡肉金黄微焦，口蘑浅棕油亮
+    - 口感：鸡肉外微脆内多汁，口蘑弹嫩
+    - 味道：咸鲜蒜香，黑椒微辛
+    - 状态：盘底无多余明水
+
+    热量及营养：
+    总热量：约385kcal
+    蛋白质：约39g
+    脂肪：约18g
+    碳水化合物：约16g
     """
 
     var body: some View {
@@ -43,7 +105,7 @@ struct RecipeImportSheet: View {
                         Text("粘贴或输入任意菜谱文案")
                             .font(.subheadline.weight(.semibold))
                         Spacer()
-                        Button("粘贴剪贴板") {
+                        Button("粘贴") {
                             if let clip = UIPasteboard.general.string, !clip.isEmpty {
                                 rawText = clip
                             }
@@ -51,7 +113,18 @@ struct RecipeImportSheet: View {
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(Color.appAccent)
 
-                        Button("填入示例") {
+                        Button(copiedTemplateNotice ? "已复制" : "复制空模板") {
+                            UIPasteboard.general.string = blankSOPTemplate
+                            copiedTemplateNotice = true
+                            Task { @MainActor in
+                                try? await Task.sleep(for: .seconds(2))
+                                copiedTemplateNotice = false
+                            }
+                        }
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+
+                        Button("示例") {
                             rawText = sampleRecipeText
                         }
                         .font(.caption.weight(.medium))
@@ -74,7 +147,7 @@ struct RecipeImportSheet: View {
                             }
                         }
 
-                    Text("支持直接粘贴自己写的备忘录、聊天记录或图文菜谱；自动识别菜名、人数、食材克重、估算热量、厨具与步骤计时，并在下一步允许逐项修改。")
+                    Text("已针对标准 SOP 模板深度适配：自动保留主料/腌料/炒制调料/酱汁分组、预处理/炒制阶段、成品标准与原文热量；支持「4根，约12g」合并量化与「150—180g」区间取中值。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

@@ -41,6 +41,8 @@ struct RecipeIngredient: Codable, Hashable, Sendable, Identifiable {
     var name: String
     var amount: Double
     var unit: String
+    var group: String?
+    var note: String?
     var isOptional: Bool
     var isPantrySeasoning: Bool
     var estimatedKcal: Double
@@ -50,6 +52,8 @@ struct RecipeIngredient: Codable, Hashable, Sendable, Identifiable {
         name: String,
         amount: Double,
         unit: String,
+        group: String? = nil,
+        note: String? = nil,
         isOptional: Bool = false,
         isPantrySeasoning: Bool = false,
         estimatedKcal: Double = 0
@@ -58,13 +62,15 @@ struct RecipeIngredient: Codable, Hashable, Sendable, Identifiable {
         self.name = name
         self.amount = amount
         self.unit = unit
+        self.group = group
+        self.note = note
         self.isOptional = isOptional
         self.isPantrySeasoning = isPantrySeasoning
         self.estimatedKcal = estimatedKcal
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, name, amount, unit, isOptional, isPantrySeasoning, estimatedKcal
+        case id, name, amount, unit, group, note, isOptional, isPantrySeasoning, estimatedKcal
     }
 
     init(from decoder: Decoder) throws {
@@ -73,6 +79,8 @@ struct RecipeIngredient: Codable, Hashable, Sendable, Identifiable {
         self.name = try container.decode(String.self, forKey: .name)
         self.amount = (try? container.decode(Double.self, forKey: .amount)) ?? 0
         self.unit = (try? container.decode(String.self, forKey: .unit)) ?? "g"
+        self.group = try? container.decodeIfPresent(String.self, forKey: .group)
+        self.note = try? container.decodeIfPresent(String.self, forKey: .note)
         self.isOptional = (try? container.decode(Bool.self, forKey: .isOptional)) ?? false
         self.isPantrySeasoning = (try? container.decode(Bool.self, forKey: .isPantrySeasoning)) ?? false
         self.estimatedKcal = (try? container.decode(Double.self, forKey: .estimatedKcal)) ?? 0
@@ -80,7 +88,7 @@ struct RecipeIngredient: Codable, Hashable, Sendable, Identifiable {
 
     func formattedAmount(scale: Double) -> String {
         let scaled = amount * scale
-        if isPantrySeasoning && scaled <= 0 {
+        if (isPantrySeasoning && scaled <= 0) || unit == "适量" {
             return "适量"
         }
         let rounded = (scaled * 10).rounded() / 10
@@ -94,26 +102,50 @@ struct RecipeIngredient: Codable, Hashable, Sendable, Identifiable {
 struct RecipeStep: Codable, Hashable, Sendable, Identifiable {
     var id: UUID
     var index: Int
+    var phase: String?
     var instruction: String
     var timerSeconds: Int?
 
-    init(id: UUID = UUID(), index: Int, instruction: String, timerSeconds: Int? = nil) {
+    init(id: UUID = UUID(), index: Int, phase: String? = nil, instruction: String, timerSeconds: Int? = nil) {
         self.id = id
         self.index = index
+        self.phase = phase
         self.instruction = instruction
         self.timerSeconds = timerSeconds
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, index, instruction, timerSeconds
+        case id, index, phase, instruction, timerSeconds
     }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.id = (try? container.decode(UUID.self, forKey: .id)) ?? UUID()
         self.index = (try? container.decode(Int.self, forKey: .index)) ?? 1
+        self.phase = try? container.decodeIfPresent(String.self, forKey: .phase)
         self.instruction = try container.decode(String.self, forKey: .instruction)
-        self.timerSeconds = try? container.decode(Int.self, forKey: .timerSeconds)
+        self.timerSeconds = try? container.decodeIfPresent(Int.self, forKey: .timerSeconds)
+    }
+}
+
+struct RecipeQualityStandards: Codable, Hashable, Sendable {
+    var color: String
+    var texture: String
+    var taste: String
+    var state: String
+
+    init(color: String = "", texture: String = "", taste: String = "", state: String = "") {
+        self.color = color
+        self.texture = texture
+        self.taste = taste
+        self.state = state
+    }
+
+    var isEmpty: Bool {
+        color.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && texture.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && taste.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && state.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 }
 
@@ -247,6 +279,7 @@ struct RecipeSnapshot: Hashable, Sendable, Identifiable {
     var requiredCookwareCodes: [String]
     var ingredients: [RecipeIngredient]
     var steps: [RecipeStep]
+    var qualityStandards: RecipeQualityStandards? = nil
     var perServingNutrition: NutritionSnapshot
     var isFavorite: Bool
     var cookedCount: Int
@@ -280,6 +313,7 @@ struct RecipeMatchResult: Hashable, Sendable, Identifiable {
 enum IngredientStockMatchState: Hashable, Sendable {
     case abundant(itemName: String)
     case expiringSoon(itemName: String, daysLeft: Int)
+    case substitute(itemName: String, daysLeft: Int?)
     case lowStock(itemName: String)
     case missing
 
@@ -288,6 +322,11 @@ enum IngredientStockMatchState: Hashable, Sendable {
         case .abundant: return "在库充足"
         case .expiringSoon(_, let days):
             return days <= 0 ? "今日到期" : "剩 \(days) 天"
+        case .substitute(let name, let days):
+            if let days, days <= 3 {
+                return "可用 \(name)·剩\(max(0, days))天"
+            }
+            return "可用 \(name)"
         case .lowStock: return "余量见底"
         case .missing: return "待补买"
         }
@@ -299,6 +338,7 @@ struct DeductionCandidate: Hashable, Sendable, Identifiable {
     var itemId: UUID
     var itemName: String
     var ingredientName: String
+    var isFlexibleMatch: Bool = false
     var measureMode: MeasureMode
     var currentQuantity: Double
     var unit: MeasurementUnit

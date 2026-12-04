@@ -31,6 +31,11 @@ struct RecipeEditorSheet: View {
     @State private var ingredients: [RecipeIngredient] = []
     @State private var steps: [EditableStep] = []
 
+    @State private var qualityColor: String = ""
+    @State private var qualityTexture: String = ""
+    @State private var qualityTaste: String = ""
+    @State private var qualityState: String = ""
+
     @State private var kcalText: String = "0"
     @State private var proteinText: String = "0"
     @State private var carbsText: String = "0"
@@ -41,13 +46,16 @@ struct RecipeEditorSheet: View {
 
     private struct EditableStep: Identifiable, Hashable {
         var id: UUID = UUID()
+        var phase: String
         var instruction: String
         var timerMinutesText: String
     }
 
     private let flavorChoices = ["清淡", "咸鲜", "酸辣", "重口"]
     private let goalChoices = ["减脂", "均衡", "放纵"]
-    private let commonUnits = ["g", "ml", "个", "勺", "小勺", "袋", "盒", "片", "根", "份", "适量"]
+    private let commonUnits = ["g", "ml", "个", "勺", "小勺", "袋", "盒", "片", "根", "瓣", "份", "适量"]
+    private let ingredientGroups = ["主料", "辅料", "腌料", "炒制调料", "酱汁"]
+    private let stepPhases = ["预处理", "炒制", "煎制", "蒸制", "炖煮", "焖煮", "烘烤", "组装", "收尾"]
 
     var body: some View {
         NavigationStack {
@@ -137,6 +145,35 @@ struct RecipeEditorSheet: View {
                                         .background(Color.appAccentSoft, in: Capsule())
                                 }
                             }
+                            HStack(spacing: 8) {
+                                Menu {
+                                    ForEach(ingredientGroups, id: \.self) { g in
+                                        Button(g) {
+                                            ing.group = g
+                                            if g == "腌料" || g == "炒制调料" || g == "酱汁" {
+                                                ing.isPantrySeasoning = true
+                                            }
+                                        }
+                                    }
+                                } label: {
+                                    Text(ing.group ?? (ing.isPantrySeasoning ? "炒制调料" : "主料"))
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(.secondary)
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 3)
+                                        .background(Color.appSurfaceSecondary, in: Capsule())
+                                }
+
+                                TextField(
+                                    "备注如 4根 / 150-180g",
+                                    text: Binding(
+                                        get: { ing.note ?? "" },
+                                        set: { ing.note = $0.isEmpty ? nil : $0 }
+                                    )
+                                )
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            }
                             HStack(spacing: 14) {
                                 Toggle("调味", isOn: $ing.isPantrySeasoning)
                                     .font(.caption)
@@ -153,7 +190,7 @@ struct RecipeEditorSheet: View {
                     }
 
                     Button {
-                        ingredients.append(RecipeIngredient(name: "", amount: 100, unit: "g"))
+                        ingredients.append(RecipeIngredient(name: "", amount: 100, unit: "g", group: "主料"))
                     } label: {
                         Label("添加食材", systemImage: "plus.circle.fill")
                             .foregroundStyle(Color.appAccent)
@@ -165,10 +202,23 @@ struct RecipeEditorSheet: View {
                 Section {
                     ForEach(Array(steps.enumerated()), id: \.element.id) { idx, _ in
                         VStack(alignment: .leading, spacing: 6) {
-                            HStack {
+                            HStack(spacing: 8) {
                                 Text("步骤 \(idx + 1)")
                                     .font(.caption.weight(.bold))
                                     .foregroundStyle(Color.appAccent)
+                                Menu {
+                                    Button("无分组") { steps[idx].phase = "" }
+                                    ForEach(stepPhases, id: \.self) { p in
+                                        Button(p) { steps[idx].phase = p }
+                                    }
+                                } label: {
+                                    Text(steps[idx].phase.isEmpty ? "选阶段" : steps[idx].phase)
+                                        .font(.caption2.weight(.medium))
+                                        .foregroundStyle(.secondary)
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 2.5)
+                                        .background(Color.appSurfaceSecondary, in: Capsule())
+                                }
                                 Spacer()
                                 Text("计时")
                                     .font(.caption2)
@@ -195,13 +245,21 @@ struct RecipeEditorSheet: View {
                     }
 
                     Button {
-                        steps.append(EditableStep(instruction: "", timerMinutesText: ""))
+                        let lastPhase = steps.last?.phase ?? "炒制"
+                        steps.append(EditableStep(phase: lastPhase, instruction: "", timerMinutesText: ""))
                     } label: {
                         Label("添加步骤", systemImage: "plus.circle.fill")
                             .foregroundStyle(Color.appAccent)
                     }
                 } header: {
                     Text("烹饪步骤 · \(steps.count) 步")
+                }
+
+                Section("成品标准（选填）") {
+                    TextField("色泽：如 金黄油亮、肉沫焦香", text: $qualityColor)
+                    TextField("口感：如 肉嫩弹牙、爽脆不软塌", text: $qualityTexture)
+                    TextField("味道：如 咸鲜微辣、罗勒香突出", text: $qualityTaste)
+                    TextField("状态：如 汤汁收干、紧裹米饭", text: $qualityState)
                 }
 
                 Section {
@@ -302,18 +360,22 @@ struct RecipeEditorSheet: View {
                 } else {
                     minsText = ""
                 }
-                return EditableStep(id: step.id, instruction: step.instruction, timerMinutesText: minsText)
+                return EditableStep(id: step.id, phase: step.phase ?? "", instruction: step.instruction, timerMinutesText: minsText)
             }
+            qualityColor = rec.qualityStandards?.color ?? ""
+            qualityTexture = rec.qualityStandards?.texture ?? ""
+            qualityTaste = rec.qualityStandards?.taste ?? ""
+            qualityState = rec.qualityStandards?.state ?? ""
             kcalText = String(Int(rec.perServingNutrition.kcal.rounded()))
             proteinText = String(Int(rec.perServingNutrition.proteinG.rounded()))
             carbsText = String(Int(rec.perServingNutrition.carbsG.rounded()))
             fatText = String(Int(rec.perServingNutrition.fatG.rounded()))
         } else {
             ingredients = [
-                RecipeIngredient(name: "", amount: 100, unit: "g")
+                RecipeIngredient(name: "", amount: 100, unit: "g", group: "主料")
             ]
             steps = [
-                EditableStep(instruction: "", timerMinutesText: "")
+                EditableStep(phase: "预处理", instruction: "", timerMinutesText: "")
             ]
         }
     }
@@ -368,8 +430,16 @@ struct RecipeEditorSheet: View {
             let text = item.instruction.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { return nil }
             let timerSec: Int? = Double(item.timerMinutesText).flatMap { $0 > 0 ? Int(($0 * 60).rounded()) : nil }
-            return RecipeStep(id: item.id, index: idx + 1, instruction: text, timerSeconds: timerSec)
+            let phaseTrimmed = item.phase.trimmingCharacters(in: .whitespacesAndNewlines)
+            return RecipeStep(id: item.id, index: idx + 1, phase: phaseTrimmed.isEmpty ? nil : phaseTrimmed, instruction: text, timerSeconds: timerSec)
         }
+
+        let standards = RecipeQualityStandards(
+            color: qualityColor.trimmingCharacters(in: .whitespacesAndNewlines),
+            texture: qualityTexture.trimmingCharacters(in: .whitespacesAndNewlines),
+            taste: qualityTaste.trimmingCharacters(in: .whitespacesAndNewlines),
+            state: qualityState.trimmingCharacters(in: .whitespacesAndNewlines)
+        )
 
         var nutrition = NutritionSnapshot(
             kcal: Double(kcalText) ?? 0,
@@ -398,6 +468,7 @@ struct RecipeEditorSheet: View {
             requiredCookwareCodes: Array(selectedCookware).sorted(),
             ingredients: cleanedIngredients,
             steps: cleanedSteps,
+            qualityStandards: standards.isEmpty ? nil : standards,
             perServingNutrition: nutrition,
             isFavorite: isFavorite,
             cookedCount: cookedCount,

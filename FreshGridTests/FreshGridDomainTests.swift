@@ -428,6 +428,149 @@ struct FreshGridDomainTests {
         #expect((try repo.fetchRecipe(id: snapshot.id)) == nil)
     }
 
+    @Test func padKraPaoSOPDoesNotSplitApproxWeightOrEmitHeader() {
+        let raw = """
+        2026年9月25日 20:47
+        打抛饭 SOP
+        m
+        份量：1份
+
+        食材：
+        猪肉馅200g
+        熟米饭150—180g
+        食用油8g
+        小米辣4根，约12g
+        美人椒3根，约45g
+        蒜瓣5瓣，约20g
+        打抛叶或金不换15g
+
+        酱汁：
+        蚝油20g
+        生抽10g
+        鱼露5g
+        老抽5g
+        白砂糖5g
+
+        步骤：
+        1. 小米辣、美人椒和蒜瓣切碎，混合成蒜辣碎。
+        2. 所有酱汁材料混合均匀。
+        3. 炒锅烧热，加入8g食用油，中大火加热1分钟。
+        """
+
+        let parsed = LocalRecipeTextParser.parse(rawText: raw, rules: [])
+        #expect(parsed.title == "打抛饭 SOP")
+        #expect(parsed.baseServings == 1)
+        #expect(parsed.ingredients.count == 12)
+        #expect(!parsed.ingredients.contains(where: { $0.name == "约" || $0.name.contains("酱汁") }))
+
+        let chili = parsed.ingredients.first(where: { $0.name == "小米辣" })!
+        #expect(chili.amount == 12)
+        #expect(chili.unit == "g")
+        #expect(chili.note == "4根")
+        #expect(chili.group == "主料")
+
+        let rice = parsed.ingredients.first(where: { $0.name == "熟米饭" })!
+        #expect(rice.amount == 165)
+        #expect(rice.unit == "g")
+        #expect(rice.note == "150-180g")
+
+        let fishSauce = parsed.ingredients.first(where: { $0.name == "鱼露" })!
+        #expect(fishSauce.group == "酱汁")
+        #expect(fishSauce.isPantrySeasoning == true)
+        #expect(parsed.steps.count == 3)
+        #expect(parsed.steps[2].timerSeconds == 60)
+    }
+
+    @Test func fullStandardSOPTemplatePreservesGroupsPhasesQualityAndNutrition() {
+        let raw = """
+        黑椒蒜香鸡腿肉 SOP
+
+        份量：1份
+
+        主料：
+        去皮去骨鸡腿肉 180g
+        炒制用油 8g
+
+        腌料：
+        生抽 10g
+        黑胡椒 2g
+
+        炒制调料：
+        蚝油 10g
+
+        预处理：
+        1. 鸡腿肉切2cm块。
+        2. 腌制10分钟。
+
+        炒制：
+        1. 平底锅预热，下8g油煎4分钟。
+        2. 加蚝油翻炒1分钟出锅。
+
+        成品标准：
+        - 色泽：金黄微焦
+        - 口感：外脆内嫩
+        - 味道：咸鲜蒜香
+        - 状态：无多余明水
+
+        热量及营养：
+        总热量：约385kcal
+        蛋白质：约39g
+        脂肪：约18g
+        碳水化合物：约16g
+        """
+
+        let parsed = LocalRecipeTextParser.parse(rawText: raw, rules: [])
+        #expect(parsed.ingredients.first(where: { $0.name == "去皮去骨鸡腿肉" })?.group == "主料")
+        #expect(parsed.ingredients.first(where: { $0.name == "生抽" })?.group == "腌料")
+        #expect(parsed.ingredients.first(where: { $0.name == "蚝油" })?.group == "炒制调料")
+        #expect(parsed.steps.count == 4)
+        #expect(parsed.steps[0].phase == "预处理")
+        #expect(parsed.steps[2].phase == "炒制")
+        #expect(parsed.qualityStandards?.color == "金黄微焦")
+        #expect(parsed.qualityStandards?.texture == "外脆内嫩")
+        #expect(parsed.qualityStandards?.taste == "咸鲜蒜香")
+        #expect(parsed.qualityStandards?.state == "无多余明水")
+        #expect(parsed.perServingNutrition.kcal == 385)
+        #expect(parsed.perServingNutrition.proteinG == 39)
+        #expect(parsed.perServingNutrition.fatG == 18)
+        #expect(parsed.perServingNutrition.carbsG == 16)
+
+        let exported = LocalRecipeTextParser.formatAsSOP(parsed, servings: 2)
+        #expect(exported.contains("份量：2份"))
+        #expect(exported.contains("360g"))
+        #expect(exported.contains("成品标准："))
+        #expect(exported.contains("约770kcal"))
+    }
+
+    @Test func flexibleIngredientMatcherHandlesPrepPrefixesAlternativesAndSubstitutes() {
+        let drumstick = makeSnapshot(name: "鸡腿", daysLeft: 4, urgency: .fresh)
+        let peanutOil = makeSnapshot(name: "花生油", daysLeft: 90, urgency: .fresh)
+        let basil = makeSnapshot(name: "罗勒", daysLeft: 2, urgency: .soon)
+        let pork = makeSnapshot(name: "猪里脊", daysLeft: 3, urgency: .soon)
+
+        let chickenHit = RecipeMatcher.bestMatch(for: "去皮去骨鸡腿肉", in: [drumstick, peanutOil])
+        #expect(chickenHit?.item.name == "鸡腿")
+        #expect(chickenHit?.isFlexible == true)
+
+        let oilHit = RecipeMatcher.bestMatch(for: "炒制用油", in: [drumstick, peanutOil])
+        #expect(oilHit?.item.name == "花生油")
+        #expect(oilHit?.isFlexible == true)
+
+        let basilHit = RecipeMatcher.bestMatch(for: "打抛叶或金不换", in: [basil])
+        #expect(basilHit?.item.name == "罗勒")
+        #expect(basilHit?.isFlexible == true)
+
+        let porkHit = RecipeMatcher.bestMatch(for: "猪肉馅", in: [pork])
+        #expect(porkHit?.item.name == "猪里脊")
+        #expect(porkHit?.isFlexible == true)
+
+        // Exact match takes priority over flexible substitute
+        let exactMince = makeSnapshot(name: "猪肉馅", daysLeft: 5, urgency: .fresh)
+        let preferredHit = RecipeMatcher.bestMatch(for: "猪肉馅", in: [pork, exactMince])
+        #expect(preferredHit?.item.name == "猪肉馅")
+        #expect(preferredHit?.isFlexible == false)
+    }
+
     // MARK: - Helpers
 
     private func makeSnapshot(name: String, daysLeft: Int, urgency: ExpiryUrgency) -> InventoryItemSnapshot {

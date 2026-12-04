@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct RecipeDetailView: View {
     @Environment(\.dismiss) private var dismiss
@@ -51,6 +52,9 @@ struct RecipeDetailView: View {
                 nutritionAndServingsCard
                 ingredientsCard
                 stepsCard
+                if let standards = recipe.qualityStandards, !standards.isEmpty {
+                    qualityStandardsCard(standards)
+                }
             }
             .padding(AppSpacing.screenHorizontal)
             .padding(.bottom, 92)
@@ -84,6 +88,14 @@ struct RecipeDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
+                Button {
+                    UIPasteboard.general.string = LocalRecipeTextParser.formatAsSOP(recipe, servings: servings)
+                    bannerNote = "已按当前 \(servings) 份复制标准 SOP 文本。"
+                } label: {
+                    Image(systemName: "doc.on.doc")
+                }
+                .accessibilityLabel("复制 SOP 文本")
+
                 Button("编辑") {
                     showEditSheet = true
                 }
@@ -209,101 +221,160 @@ struct RecipeDetailView: View {
     }
 
     private var ingredientsCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let groups = LocalRecipeTextParser.groupedIngredients(recipe.ingredients)
+        return VStack(alignment: .leading, spacing: 12) {
             Text("量化食材清单")
                 .font(.headline.weight(.semibold))
 
-            ForEach(recipe.ingredients) { ingredient in
-                let matchState = RecipeMatcher.ingredientMatchState(ingredient: ingredient, inventory: inventorySnapshots)
-                HStack(spacing: 10) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 5) {
-                            Text(ingredient.name)
-                                .font(.body.weight(.medium))
-                            if ingredient.isOptional {
-                                Text("可选")
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                            }
-                            if ingredient.isPantrySeasoning {
-                                Text("调味")
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                        if ingredient.estimatedKcal > 0 {
-                            Text("约 \(Int((ingredient.estimatedKcal * scaleFactor).rounded())) kcal")
-                                .font(.caption2)
-                                .monospacedDigit()
-                                .foregroundStyle(.secondary)
-                        }
+            ForEach(Array(groups.enumerated()), id: \.offset) { _, group in
+                VStack(alignment: .leading, spacing: 6) {
+                    if groups.count > 1 || group.title != "主料" {
+                        Text(group.title)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Color.appAccent)
+                            .padding(.top, 2)
                     }
 
-                    Spacer()
+                    ForEach(group.items) { ingredient in
+                        let matchState = RecipeMatcher.ingredientMatchState(ingredient: ingredient, inventory: inventorySnapshots)
+                        HStack(spacing: 8) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: 5) {
+                                    Text(ingredient.name)
+                                        .font(.body.weight(.medium))
+                                    if ingredient.isOptional {
+                                        Text("可选")
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                                HStack(spacing: 6) {
+                                    if let note = ingredient.note, !note.isEmpty {
+                                        Text(note)
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    if ingredient.estimatedKcal > 0 {
+                                        Text("约 \(Int((ingredient.estimatedKcal * scaleFactor).rounded())) kcal")
+                                            .font(.caption2)
+                                            .monospacedDigit()
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
 
-                    Text(ingredient.formattedAmount(scale: scaleFactor))
-                        .font(.subheadline.weight(.semibold))
-                        .monospacedDigit()
+                            Spacer(minLength: 4)
 
-                    stockBadge(matchState)
+                            Text(ingredient.formattedAmount(scale: scaleFactor))
+                                .font(.subheadline.weight(.semibold))
+                                .monospacedDigit()
+
+                            stockBadge(matchState)
+                        }
+                        .padding(.vertical, 7)
+                        .padding(.horizontal, 10)
+                        .appConcentricTile(minimumRadius: 10)
+                    }
                 }
-                .padding(.vertical, 7)
-                .padding(.horizontal, 10)
-                .appConcentricTile(minimumRadius: 10)
             }
         }
         .appContentCard(cornerRadius: AppRadius.secondaryCard, padding: 14)
     }
 
     private var stepsCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let phases = LocalRecipeTextParser.groupedSteps(recipe.steps)
+        return VStack(alignment: .leading, spacing: 12) {
             Text("烹饪步骤")
                 .font(.headline.weight(.semibold))
 
-            ForEach(recipe.steps.sorted(by: { $0.index < $1.index })) { step in
+            ForEach(Array(phases.enumerated()), id: \.offset) { _, phase in
                 VStack(alignment: .leading, spacing: 8) {
-                    HStack(alignment: .top, spacing: 10) {
-                        Text("\(step.index)")
-                            .font(.caption.weight(.bold))
-                            .monospacedDigit()
-                            .foregroundStyle(.white)
-                            .frame(width: 22, height: 22)
-                            .background(Color.appAccent, in: Circle())
-                        Text(step.instruction)
-                            .font(.body)
-                            .fixedSize(horizontal: false, vertical: true)
+                    if phases.count > 1 || phase.title != "烹饪步骤" {
+                        Text(phase.title)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Color.appAccent)
+                            .padding(.top, 2)
                     }
 
-                    if let seconds = step.timerSeconds, seconds > 0 {
-                        let isActive = activeTimerStepIndex == step.index
-                        Button {
-                            if isActive {
-                                stopStepTimer()
-                            } else {
-                                startStepTimer(stepIndex: step.index, seconds: seconds)
+                    ForEach(phase.items) { step in
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack(alignment: .top, spacing: 10) {
+                                Text("\(step.index)")
+                                    .font(.caption.weight(.bold))
+                                    .monospacedDigit()
+                                    .foregroundStyle(.white)
+                                    .frame(width: 22, height: 22)
+                                    .background(Color.appAccent, in: Circle())
+                                Text(step.instruction)
+                                    .font(.body)
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
-                        } label: {
-                            Label(
-                                isActive ? "计时中 \(formatTimer(timerRemainingSeconds))" : "开始计时 \(formatTimer(seconds))",
-                                systemImage: isActive ? "stop.circle.fill" : "timer"
-                            )
-                            .font(.caption.weight(.semibold))
-                            .monospacedDigit()
-                            .foregroundStyle(isActive ? Color.white : Color.appAccent)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(isActive ? Color.appAccent : Color.appAccentSoft, in: Capsule())
+
+                            if let seconds = step.timerSeconds, seconds > 0 {
+                                let isActive = activeTimerStepIndex == step.index
+                                Button {
+                                    if isActive {
+                                        stopStepTimer()
+                                    } else {
+                                        startStepTimer(stepIndex: step.index, seconds: seconds)
+                                    }
+                                } label: {
+                                    Label(
+                                        isActive ? "计时中 \(formatTimer(timerRemainingSeconds))" : "开始计时 \(formatTimer(seconds))",
+                                        systemImage: isActive ? "stop.circle.fill" : "timer"
+                                    )
+                                    .font(.caption.weight(.semibold))
+                                    .monospacedDigit()
+                                    .foregroundStyle(isActive ? Color.white : Color.appAccent)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 6)
+                                    .background(isActive ? Color.appAccent : Color.appAccentSoft, in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                                .padding(.leading, 32)
+                            }
                         }
-                        .buttonStyle(.plain)
-                        .padding(.leading, 32)
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .appConcentricTile(minimumRadius: 12)
                     }
                 }
-                .padding(10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .appConcentricTile(minimumRadius: 12)
             }
         }
         .appContentCard(cornerRadius: AppRadius.secondaryCard, padding: 14)
+    }
+
+    private func qualityStandardsCard(_ standards: RecipeQualityStandards) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("成品标准")
+                .font(.headline.weight(.semibold))
+
+            VStack(spacing: 8) {
+                if !standards.color.isEmpty { qualityRow("色泽", text: standards.color) }
+                if !standards.texture.isEmpty { qualityRow("口感", text: standards.texture) }
+                if !standards.taste.isEmpty { qualityRow("味道", text: standards.taste) }
+                if !standards.state.isEmpty { qualityRow("状态", text: standards.state) }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .appContentCard(cornerRadius: AppRadius.secondaryCard, padding: 14)
+    }
+
+    private func qualityRow(_ label: String, text: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Text(label)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Color.appAccent)
+                .frame(width: 34, alignment: .leading)
+            Text(text)
+                .font(.footnote)
+                .foregroundStyle(.primary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 7)
+        .padding(.horizontal, 10)
+        .appConcentricTile(minimumRadius: 10)
     }
 
     private func stockBadge(_ state: IngredientStockMatchState) -> some View {
@@ -311,12 +382,15 @@ struct RecipeDetailView: View {
         switch state {
         case .abundant: color = .statusFresh
         case .expiringSoon: color = .statusSoon
+        case .substitute(_, let days):
+            color = (days != nil && days! <= 3) ? .statusSoon : .appAccent
         case .lowStock: color = .statusSoon
         case .missing: color = .secondary
         }
         return Text(state.label)
             .font(.caption2.weight(.semibold))
             .monospacedDigit()
+            .lineLimit(1)
             .foregroundStyle(color)
             .padding(.horizontal, 7)
             .padding(.vertical, 3)

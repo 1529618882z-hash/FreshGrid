@@ -15,6 +15,7 @@ final class Recipe {
     var requiredCookwareCodesJSON: String = "[]"
     var ingredientsJSON: String = "[]"
     var stepsJSON: String = "[]"
+    var qualityStandardsJSON: String = ""
     var perServingKcal: Double = 0
     var perServingProteinG: Double = 0
     var perServingCarbsG: Double = 0
@@ -38,6 +39,7 @@ final class Recipe {
         requiredCookwareCodes: [String] = [],
         ingredients: [RecipeIngredient] = [],
         steps: [RecipeStep] = [],
+        qualityStandards: RecipeQualityStandards? = nil,
         perServingNutrition: NutritionSnapshot = .zero,
         coverFileName: String? = nil,
         isFavorite: Bool = false,
@@ -57,6 +59,11 @@ final class Recipe {
         self.requiredCookwareCodesJSON = JSONStringCodec.encode(requiredCookwareCodes)
         self.ingredientsJSON = JSONStringCodec.encode(ingredients)
         self.stepsJSON = JSONStringCodec.encode(steps)
+        if let qualityStandards, !qualityStandards.isEmpty {
+            self.qualityStandardsJSON = JSONStringCodec.encode(qualityStandards, fallback: "")
+        } else {
+            self.qualityStandardsJSON = ""
+        }
         self.perServingKcal = max(0, perServingNutrition.kcal)
         self.perServingProteinG = max(0, perServingNutrition.proteinG)
         self.perServingCarbsG = max(0, perServingNutrition.carbsG)
@@ -98,6 +105,25 @@ final class Recipe {
         set { stepsJSON = JSONStringCodec.encode(newValue) }
     }
 
+    var qualityStandards: RecipeQualityStandards? {
+        get {
+            guard !qualityStandardsJSON.isEmpty,
+                  let data = qualityStandardsJSON.data(using: .utf8),
+                  let decoded = try? JSONDecoder().decode(RecipeQualityStandards.self, from: data),
+                  !decoded.isEmpty else {
+                return nil
+            }
+            return decoded
+        }
+        set {
+            if let value = newValue, !value.isEmpty {
+                qualityStandardsJSON = JSONStringCodec.encode(value, fallback: "")
+            } else {
+                qualityStandardsJSON = ""
+            }
+        }
+    }
+
     var perServingNutrition: NutritionSnapshot {
         NutritionSnapshot(
             kcal: perServingKcal,
@@ -121,6 +147,7 @@ final class Recipe {
             requiredCookwareCodes: requiredCookwareCodes,
             ingredients: ingredients,
             steps: steps,
+            qualityStandards: qualityStandards,
             perServingNutrition: perServingNutrition,
             isFavorite: isFavorite,
             cookedCount: cookedCount,

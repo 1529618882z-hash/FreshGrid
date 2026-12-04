@@ -228,11 +228,12 @@ struct OpenAICompatibleAIService: AIServiceProtocol {
               "requiredCookwareCodes": ["rice_cooker"],
               "matchReason": "推荐理由，说明消耗了哪些临期食材或适配目标",
               "ingredients": [
-                {"name": "食材名", "amount": 数值, "unit": "g|ml|个|袋", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 数值}
+                {"name": "食材名", "amount": 数值, "unit": "g|ml|个|袋", "group": "主料|腌料|炒制调料|酱汁|辅料", "note": "可选数量/区间备注如4根或150-180g", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 数值}
               ],
               "steps": [
-                {"index": 1, "instruction": "步骤描述", "timerSeconds": 秒数或null}
+                {"index": 1, "phase": "预处理|炒制", "instruction": "步骤描述", "timerSeconds": 秒数或null}
               ],
+              "qualityStandards": {"color": "色泽标准", "texture": "口感标准", "taste": "味道标准", "state": "状态标准"},
               "perServingKcal": 数值,
               "perServingProteinG": 数值,
               "perServingCarbsG": 数值,
@@ -293,24 +294,36 @@ struct OpenAICompatibleAIService: AIServiceProtocol {
     func parseRecipeText(_ rawText: String) async throws -> RecipeSnapshot {
         let config = try requireConfig()
         let systemPrompt = """
-        你是食谱结构化拆解助手。请将用户粘贴的任意菜谱文案转化为统一、可量化的 JSON 格式，并估算单人份热量与三大营养素。
-        requiredCookwareCodes 仅使用以下标准代码：rice_cooker, steamer, wok, nonstick_pan, soup_pot, air_fryer, microwave, oven, induction, blender, health_pot, no_cook。
+        你是标准厨房 SOP 食谱结构化助手。无论用户输入的是口语语音转写、松散菜谱文案，还是已有 SOP 模板，都请统一整理并量化为标准 SOP JSON 格式。
+        规则：
+        1. 像「小米辣4根，约12g」必须合并为一条食材：name="小米辣", amount=12, unit="g", note="4根"，严禁拆成两条。
+        2. 像「熟米饭150—180g」取中间值 amount=165, unit="g", note="150-180g"。
+        3. 食材 group 仅使用：主料、辅料、腌料、炒制调料、酱汁。
+        4. 步骤 phase 优先使用：预处理、炒制（也可按做法使用 蒸制/炖煮/焖煮/烘烤/组装）。
+        5. 若原文已提供热量及营养数值，优先沿用原文并折算为单份；未提供则合理估算。
+        6. requiredCookwareCodes 仅使用：rice_cooker, steamer, wok, nonstick_pan, soup_pot, air_fryer, microwave, oven, induction, blender, health_pot, no_cook。
         严格只输出 JSON 对象：
         {
-          "title": "菜名",
+          "title": "菜品名称",
           "summary": "一句简短亮点",
           "baseServings": 整数,
           "prepMinutes": 整数,
           "flavorTags": ["清淡|咸鲜|酸辣|重口"],
           "goalTags": ["减脂|均衡|放纵"],
           "includesInstantFood": true或false,
-          "requiredCookwareCodes": ["rice_cooker"],
+          "requiredCookwareCodes": ["wok"],
           "ingredients": [
-            {"name": "食材名", "amount": 数值, "unit": "g|ml|个|勺|袋|适量", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 数值}
+            {"name": "食材名", "amount": 数值, "unit": "g|ml|个|勺|袋|适量", "group": "主料|辅料|腌料|炒制调料|酱汁", "note": "可选备注如4根或150-180g", "isOptional": false, "isPantrySeasoning": false, "estimatedKcal": 数值}
           ],
           "steps": [
-            {"index": 1, "instruction": "步骤正文", "timerSeconds": 秒数或null}
+            {"index": 1, "phase": "预处理|炒制", "instruction": "具体可执行的切制/火候/时间描述", "timerSeconds": 秒数或null}
           ],
+          "qualityStandards": {
+            "color": "色泽标准",
+            "texture": "口感标准",
+            "taste": "味道标准",
+            "state": "状态标准"
+          },
           "perServingKcal": 数值,
           "perServingProteinG": 数值,
           "perServingCarbsG": 数值,
@@ -517,6 +530,7 @@ private struct RawGeneratedRecipe: Decodable {
     let matchReason: String?
     let ingredients: [RecipeIngredient]?
     let steps: [RecipeStep]?
+    let qualityStandards: RecipeQualityStandards?
     let perServingKcal: Double?
     let perServingProteinG: Double?
     let perServingCarbsG: Double?
@@ -536,6 +550,7 @@ private struct RawGeneratedRecipe: Decodable {
             requiredCookwareCodes: requiredCookwareCodes ?? [],
             ingredients: ingredients ?? [],
             steps: steps ?? [],
+            qualityStandards: qualityStandards?.isEmpty == true ? nil : qualityStandards,
             perServingNutrition: NutritionSnapshot(
                 kcal: max(0, perServingKcal ?? 0),
                 proteinG: max(0, perServingProteinG ?? 0),
