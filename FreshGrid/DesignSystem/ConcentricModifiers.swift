@@ -28,7 +28,7 @@ struct ConcentricTileModifier: ViewModifier {
             .background(fill, in: shape)
             .overlay {
                 if showBorder {
-                    shape.strokeBorder(Color.appBorderSubtle, lineWidth: 0.8)
+                    shape.stroke(Color.appBorderSubtle, lineWidth: 1.6)
                 }
             }
             .clipShape(shape)
