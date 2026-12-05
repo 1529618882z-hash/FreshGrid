@@ -835,6 +835,11 @@ struct FreshGridDomainTests {
         #expect(shopping.contains("牛里脊"))
         #expect(shopping.contains("还差 120g"))
         #expect(shopping.contains("鱼露"))
+
+        // Verify merchant bracket prefix stripping (e.g. 【安心菜】香葱 -> 葱)
+        #expect(RecipeMatcher.canonicalCore("【安心菜】香葱") == "葱")
+        #expect(RecipeMatcher.canonicalCore("小米辣") == "小米辣")
+        #expect(RecipeMatcher.canonicalCore("小米椒") == "小米辣")
     }
 
     // MARK: - Helpers

@@ -63,8 +63,15 @@ enum RecipeMatcher {
         "辣白菜": "泡菜",
         "韩式泡菜": "泡菜",
         "卷心菜": "包菜",
-        "圆白菜": "包菜"
+        "圆白菜": "包菜",
+        "小米辣": "小米辣",
+        "小米椒": "小米辣",
+        "朝天椒": "小米辣",
+        "小苏打": "小苏打",
+        "老干妈": "老干妈"
     ]
+
+    private static let protectedTerms: Set<String> = Set(flexibleGroups.flatMap { $0 })
 
     /// Flexible culinary equivalence groups (treated as `.substitute` when literal cores differ).
     private static let flexibleGroups: [[String]] = [
@@ -135,16 +142,23 @@ enum RecipeMatcher {
     }
 
     private static func stripParentheticals(_ input: String) -> String {
-        guard input.contains("(") || input.contains("（") else { return input }
+        guard input.contains("(") || input.contains("（") || input.contains("【") || input.contains("[") else {
+            return input
+        }
         var out = String()
         out.reserveCapacity(input.count)
-        var depth = 0
+        var parenDepth = 0
+        var bracketDepth = 0
         for ch in input {
             if ch == "(" || ch == "（" {
-                depth += 1
-            } else if (ch == ")" || ch == "）") && depth > 0 {
-                depth -= 1
-            } else if depth == 0 {
+                parenDepth += 1
+            } else if (ch == ")" || ch == "）") && parenDepth > 0 {
+                parenDepth -= 1
+            } else if ch == "【" || ch == "[" {
+                bracketDepth += 1
+            } else if (ch == "】" || ch == "]") && bracketDepth > 0 {
+                bracketDepth -= 1
+            } else if parenDepth == 0 && bracketDepth == 0 {
                 out.append(ch)
             }
         }
@@ -187,9 +201,9 @@ enum RecipeMatcher {
             return direct
         }
 
-        // Iteratively strip prep/freshness/cooking-role prefixes while preserving at least 2 chars
+        // Iteratively strip prep/freshness/cooking-role prefixes while preserving known culinary terms
         var changed = true
-        while changed {
+        while changed && !protectedTerms.contains(value) {
             changed = false
             for prefix in strippablePrefixes {
                 if value.hasPrefix(prefix), value.count - prefix.count >= 2 {
@@ -204,17 +218,19 @@ enum RecipeMatcher {
             return aliased
         }
 
-        // Trim single cooking-cut suffix if remaining base stays meaningful
-        for suffix in cutSuffixes {
-            if value.hasSuffix(suffix) {
-                let stem = String(value.dropLast(suffix.count))
-                if suffix.hasPrefix("肉") && stem.count >= 1 {
-                    value = stem + "肉"
-                    break
-                }
-                if stem.count >= 2 {
-                    value = stem
-                    break
+        // Trim single cooking-cut suffix if not already a known culinary term
+        if !protectedTerms.contains(value) {
+            for suffix in cutSuffixes {
+                if value.hasSuffix(suffix) {
+                    let stem = String(value.dropLast(suffix.count))
+                    if suffix.hasPrefix("肉") && stem.count >= 1 {
+                        value = stem + "肉"
+                        break
+                    }
+                    if stem.count >= 2 {
+                        value = stem
+                        break
+                    }
                 }
             }
         }
