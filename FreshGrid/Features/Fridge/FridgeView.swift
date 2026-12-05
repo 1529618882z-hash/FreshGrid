@@ -671,11 +671,16 @@ private struct IngredientGridTile: View {
                         .monospacedDigit()
                         .foregroundStyle(urgency == .fresh ? Color.secondary : Color.forUrgency(urgency))
                         .lineLimit(1)
+                } else {
+                    Text("未设期限")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
                 }
             }
-            .padding(.vertical, 9)
+            .padding(.vertical, 10)
             .padding(.horizontal, 6)
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .appConcentricTile(minimumRadius: AppRadius.zoneTileMinimum)
         }
         .buttonStyle(.plain)

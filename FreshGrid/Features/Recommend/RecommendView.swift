@@ -58,6 +58,7 @@ struct RecommendView: View {
 
     @State private var showImportSheet = false
     @State private var editorSeed: RecipeEditorSeed? = nil
+    @State private var missingCheckerSeed: MissingIngredientsSeed? = nil
     @State private var selectedRecipe: RecipeSnapshot? = nil
 
     // Library rename & folder management
@@ -122,7 +123,14 @@ struct RecommendView: View {
                 }
                 .accessibilityLabel("随机抽一道菜")
             }
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button {
+                    missingCheckerSeed = MissingIngredientsSeed()
+                } label: {
+                    Image(systemName: "checklist")
+                }
+                .accessibilityLabel("选菜查缺料")
+
                 Button {
                     showDecisionSheet = true
                 } label: {
@@ -228,6 +236,9 @@ struct RecommendView: View {
             showFolderBadge: false,
             folders: container.recipeFolders,
             onOpen: { selectedRecipe = recipe },
+            onCheckMissing: {
+                missingCheckerSeed = MissingIngredientsSeed(preselectedRecipes: [recipe], startOnResult: true)
+            },
             onToggleFavorite: { saveAIResult(recipe, favorite: true) },
             onSaveAI: { saveAIResult(recipe, favorite: false) },
             onEdit: {
@@ -260,6 +271,9 @@ struct RecommendView: View {
             showFolderBadge: showBadge,
             folders: container.recipeFolders,
             onOpen: { selectedRecipe = recipe },
+            onCheckMissing: {
+                missingCheckerSeed = MissingIngredientsSeed(preselectedRecipes: [recipe], startOnResult: true)
+            },
             onToggleFavorite: { toggleFavorite(recipe) },
             onSaveAI: nil,
             onEdit: {
@@ -289,6 +303,15 @@ struct RecommendView: View {
             set: { if $0 == nil { batchAssignTargetFolder = nil } }
         )
         return content
+            .sheet(item: $missingCheckerSeed, onDismiss: { reloadData(force: false) }) { seed in
+                let savedIds = Set(allRecipes.map(\.id))
+                let extraAI = aiResults.map(\.recipe).filter { !savedIds.contains($0.id) }
+                MissingIngredientsSheet(
+                    seed: seed,
+                    recipes: allRecipes + extraAI,
+                    initialInventory: inventorySnapshots
+                )
+            }
             .sheet(isPresented: $showImportSheet) {
                 RecipeImportSheet { parsedSnapshot in
                     var draft = parsedSnapshot
@@ -480,6 +503,24 @@ struct RecommendView: View {
                 .accessibilityLabel("重命名菜谱库")
 
                 Spacer(minLength: 6)
+
+                Button {
+                    missingCheckerSeed = MissingIngredientsSeed()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "checklist")
+                            .font(.caption.weight(.semibold))
+                        Text("选菜查缺")
+                            .font(.caption.weight(.semibold))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(Color.appAccent)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(Color.appAccentSoft, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("选定菜谱快速查看缺少食材")
             }
 
             HStack(spacing: 8) {
@@ -698,9 +739,9 @@ struct RecommendView: View {
                             .padding(.horizontal, 11)
                             .padding(.vertical, 10)
                             .frame(maxWidth: .infinity, minHeight: 50)
-                            .background(Color.appSurfaceSecondary.opacity(0.65), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .background(Color.appSurfaceSecondary.opacity(0.65), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                             .overlay(
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
                                     .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
                                     .foregroundStyle(Color.appBorderSubtle)
                             )
@@ -931,6 +972,11 @@ struct RecommendView: View {
 
     private var floatingAddButton: some View {
         Menu {
+            Button {
+                missingCheckerSeed = MissingIngredientsSeed()
+            } label: {
+                Label("选菜查缺料", systemImage: "checklist")
+            }
             Button {
                 showImportSheet = true
             } label: {
@@ -1201,7 +1247,7 @@ private struct RecipeFolderTile: View {
     @State private var showDeleteConfirm = false
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
         HStack(spacing: 8) {
             Image(systemName: systemImage)
                 .font(.subheadline)
@@ -1304,6 +1350,7 @@ private struct RecipeLibraryCard: View {
     let showFolderBadge: Bool
     let folders: [String]
     let onOpen: () -> Void
+    let onCheckMissing: () -> Void
     let onToggleFavorite: () -> Void
     let onSaveAI: (() -> Void)?
     let onEdit: () -> Void
@@ -1462,6 +1509,10 @@ private struct RecipeLibraryCard: View {
             Button(action: onSaveAI) {
                 Label("保存到菜谱库", systemImage: "square.and.arrow.down")
             }
+        }
+
+        Button(action: onCheckMissing) {
+            Label("查缺什么食材", systemImage: "checklist")
         }
 
         Button(action: onToggleFavorite) {

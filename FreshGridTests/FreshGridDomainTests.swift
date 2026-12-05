@@ -744,6 +744,99 @@ struct FreshGridDomainTests {
         #expect(ActiveThemeRegistry.current() == .terracotta)
     }
 
+    @Test func recipeGapAnalyzerMergesQuantitiesCalculatesDeficitAndHandlesUnitMismatch() {
+        let beefStock = InventoryItemSnapshot(
+            id: UUID(), name: "牛里脊", brand: nil, itemKind: .fresh, categoryTag: "beefTenderloin",
+            zoneName: "冷藏区", zoneType: .chilled, measureMode: .exact, quantity: 230, unit: .gram,
+            fuzzyLevel: .full, remainingPercent: 100, isOpened: false, expiryAt: nil,
+            daysRemaining: 2, urgency: .soon, nutrition: .zero, nutritionBasis: .per100g
+        )
+        let pepperStock = InventoryItemSnapshot(
+            id: UUID(), name: "青椒", brand: nil, itemKind: .fresh, categoryTag: "greenPepper",
+            zoneName: "冷藏区", zoneType: .chilled, measureMode: .exact, quantity: 190, unit: .gram,
+            fuzzyLevel: .full, remainingPercent: 100, isOpened: false, expiryAt: nil,
+            daysRemaining: 7, urgency: .fresh, nutrition: .zero, nutritionBasis: .per100g
+        )
+        let chiliPackStock = InventoryItemSnapshot(
+            id: UUID(), name: "小米椒", brand: nil, itemKind: .fresh, categoryTag: "chili",
+            zoneName: "冷藏区", zoneType: .chilled, measureMode: .exact, quantity: 3, unit: .pack,
+            fuzzyLevel: .full, remainingPercent: 100, isOpened: false, expiryAt: nil,
+            daysRemaining: 7, urgency: .fresh, nutrition: .zero, nutritionBasis: .per100g
+        )
+        let chickenBatchA = makeSnapshot(name: "鸡胸肉", daysLeft: 2, urgency: .soon) // 200g
+        let chickenBatchB = makeSnapshot(name: "鸡胸肉", daysLeft: 5, urgency: .fresh) // 200g
+        let basilStock = makeSnapshot(name: "罗勒", daysLeft: 4, urgency: .fresh) // 200g
+
+        let dishA = RecipeSnapshot(
+            id: UUID(), title: "过油肉拌面", summary: "", source: .importedText,
+            baseServings: 1, prepMinutes: 20, flavorTags: ["咸鲜"], goalTags: ["均衡"],
+            includesInstantFood: false, requiredCookwareCodes: ["wok"],
+            ingredients: [
+                RecipeIngredient(name: "牛里脊", amount: 200, unit: "g"),
+                RecipeIngredient(name: "青椒", amount: 75, unit: "g"),
+                RecipeIngredient(name: "干拉条子面", amount: 85, unit: "g"),
+                RecipeIngredient(name: "鱼露", amount: 5, unit: "g", isPantrySeasoning: true)
+            ],
+            steps: [], perServingNutrition: .zero, isFavorite: false, cookedCount: 0, matchReason: nil
+        )
+        let dishB = RecipeSnapshot(
+            id: UUID(), title: "青椒牛柳配鸡胸", summary: "", source: .importedText,
+            baseServings: 1, prepMinutes: 15, flavorTags: ["咸鲜"], goalTags: ["减脂"],
+            includesInstantFood: false, requiredCookwareCodes: ["wok"],
+            ingredients: [
+                RecipeIngredient(name: "牛里脊", amount: 150, unit: "g"),
+                RecipeIngredient(name: "青椒", amount: 100, unit: "g"),
+                RecipeIngredient(name: "小米辣", amount: 12, unit: "g"),
+                RecipeIngredient(name: "鸡胸肉", amount: 350, unit: "g"),
+                RecipeIngredient(name: "打抛叶或金不换", amount: 15, unit: "g")
+            ],
+            steps: [], perServingNutrition: .zero, isFavorite: false, cookedCount: 0, matchReason: nil
+        )
+
+        let report = RecipeGapAnalyzer.analyze(
+            selections: [
+                RecipeSelectionItem(recipe: dishA, servings: 1),
+                RecipeSelectionItem(recipe: dishB, servings: 1)
+            ],
+            inventory: [beefStock, pepperStock, chiliPackStock, chickenBatchA, chickenBatchB, basilStock]
+        )
+
+        let beef = report.entries.first(where: { $0.displayName == "牛里脊" })!
+        #expect(beef.status == .insufficient)
+        #expect(beef.requiredText == "350g")
+        #expect(beef.missingText == "还差 120g")
+        #expect(beef.suggestedRestockAmount == 120)
+        #expect(beef.suggestedRestockUnit == .gram)
+        #expect(beef.usages.count == 2)
+
+        let noodle = report.entries.first(where: { $0.displayName == "干拉条子面" })!
+        #expect(noodle.status == .missing)
+        #expect(noodle.suggestedRestockAmount == 85)
+
+        let pepper = report.entries.first(where: { $0.displayName == "青椒" })!
+        #expect(pepper.status == .sufficient)
+        #expect(pepper.requiredText == "175g")
+
+        let chicken = report.entries.first(where: { $0.displayName == "鸡胸肉" })!
+        #expect(chicken.status == .sufficient) // 200g + 200g = 400g >= 350g
+
+        let chili = report.entries.first(where: { $0.displayName == "小米辣" })!
+        #expect(chili.status == .verifyAmount) // 12g vs 3袋
+
+        let basil = report.entries.first(where: { $0.displayName.contains("打抛叶") })!
+        #expect(basil.status == .substitute)
+        #expect(basil.isFlexibleMatch == true)
+
+        #expect(report.missingMainCount == 2) // 牛里脊不足 + 干拉条子面缺货
+        #expect(report.missingSeasoningCount == 1) // 鱼露
+
+        let shopping = RecipeGapAnalyzer.formatShoppingList(report: report, checkedIds: [noodle.id], includeSeasonings: true)
+        #expect(!shopping.contains("干拉条子面"))
+        #expect(shopping.contains("牛里脊"))
+        #expect(shopping.contains("还差 120g"))
+        #expect(shopping.contains("鱼露"))
+    }
+
     // MARK: - Helpers
 
     private func makeSnapshot(name: String, daysLeft: Int, urgency: ExpiryUrgency) -> InventoryItemSnapshot {

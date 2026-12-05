@@ -23,15 +23,17 @@ struct ConcentricTileModifier: ViewModifier {
     var showBorder: Bool
 
     func body(content: Content) -> some View {
-        let shape = ConcentricRectangle(corners: .concentric(minimum: .fixed(minimumRadius)), isUniform: false)
+        // Use a uniform continuous squircle matching outerRadius - containerPadding
+        // so interior grid columns keep identical R-corners on all four sides.
+        let shape = RoundedRectangle(cornerRadius: minimumRadius, style: .continuous)
         content
             .background(fill, in: shape)
             .overlay {
                 if showBorder {
-                    shape.stroke(Color.appBorderSubtle, lineWidth: 1.6)
+                    shape.strokeBorder(Color.appBorderSubtle, lineWidth: 1)
                 }
             }
-            .clipShape(shape)
+            .containerShape(shape)
     }
 }
 

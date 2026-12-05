@@ -8,6 +8,9 @@ struct ItemEditorSeed: Identifiable {
     var barcodeResult: BarcodeLookupResult? = nil
     var presetBarcode: String? = nil
     var presetNutrition: OfflineNutritionOCRResult? = nil
+    var presetName: String? = nil
+    var presetQuantity: Double? = nil
+    var presetUnit: MeasurementUnit? = nil
     var defaultZone: StorageZone? = nil
 }
 
@@ -690,6 +693,19 @@ struct ItemEditorSheet: View {
             let defaultDays = ShelfLifeCalculator.fallbackDays(itemKind: itemKind, zoneType: zoneType, isOpened: false)
             setAutoExpiryDate(ShelfLifeCalculator.suggestedExpiryDate(days: defaultDays), source: .ruleTable)
             suggestedDaysNote = "输入名称后自动匹配 \(container.shelfLifeRules.count) 种常见食材保质期与热量"
+
+            if let presetName = seed.presetName?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !presetName.isEmpty {
+                name = presetName
+                applyRuleSuggestion(forName: presetName, syncNutrition: true, syncCategory: true, forceUpdateDate: true)
+            }
+            if let presetQty = seed.presetQuantity, presetQty > 0 {
+                measureMode = .exact
+                quantityText = formatNumber(presetQty)
+            }
+            if let presetUnit = seed.presetUnit {
+                unit = presetUnit
+            }
         }
 
         lastObservedZoneType = selectedZone?.zoneType ?? .chilled
