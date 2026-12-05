@@ -2,8 +2,11 @@
 
 - 文档状态：当前生效
 - 更新日期：2026-12-05
-- 关联文档：[iOS 液态玻璃与圆角设计规范](./02-ios-design-system.md) | [分阶段终版开发 Prompt](./03-vibe-coding-prompts.md)
-- 暂定工程代号：`FreshGrid`
+- 关联文档：[文档索引](./README.md) | [iOS 液态玻璃与圆角设计规范](./02-ios-design-system.md) | [分阶段终版开发 Prompt](./03-vibe-coding-prompts.md) | [更新日志](../CHANGELOG.md)
+- 应用显示名称：`鸡面家的饭`
+- 工程代号与 Target：`FreshGrid`
+- Bundle Identifier：`com.freshgrid.app`
+- 最新验证基线：Run #10 提交 `f86f766`
 
 ## 已锁定设计决策
 
@@ -331,5 +334,15 @@ $$\text{Score} = 0.7 \times M + 0.3 \times \min(1, U)$$
 
 ## 核对状态说明
 
-- **已确认**：全部 14 项产品与架构决策、SwiftData 与 CloudKit 模型约束、Apple HIG Liquid Glass 与同心圆角官方规范。
-- **待实机核对**：macOS Xcode 实际编译与签名流程、真机条码扫描灵敏度、Open Food Facts 国内常见商品命中率、端侧 `VNGenerateForegroundInstanceMaskRequest` 在复杂台面背景下的食材抠图效果、真实多模态模型对中文营养成分表与长小票的识别准确率。
+- **当前生效增量**：相对初版第一阶段规划，以下能力已落地并通过 GitHub Actions `macos-26` 第 10 次构建 `f86f766` 单元测试与未签名归档打包：
+  - 底部第二标签更名为「菜谱」，保留 `AppTab.recommend` 原始键值兼容。
+  - 个人菜谱库自定义名称、双列文件夹分类、批量移入、离线 `LocalRecipeTextParser` 与 `AI 智能转化`、`AI 一键优化 SOP`、单条热量编辑、三层灵活食材匹配。
+  - `ShelfLifeRules.json` 扩充至 `189` 条与 `18` 类 `FoodCategoryGroup`。
+  - 五层多源条码查询链与端侧免费 Vision 营养成分表 OCR。
+  - 自定义耗材周期倒计时模块与独立本地通知调度。
+  - `鸡面家的饭` 浅深双色 1024×1024 应用图标与 7 套自适应主题色即时切换。
+  - AI 默认超时调整为 `60s`，支持 `max_tokens: 4096`、`<think>` 剥离、尾随逗号剔除、截断数组抢救与宽松数值解码。
+  - 全应用 7 处 iOS 26 `.confirmationDialog` 均下沉锚定至触发按钮。
+- **已确认**：全部 14 项产品与架构决策、SwiftData 与 CloudKit 模型约束、Apple HIG Liquid Glass 与同心圆角官方规范、`macos-26` Runner 下 Xcode 26 与 `iPhone 17 Pro / iOS 26.5` 模拟器 21 项单元测试全部通过。
+- **历史试错**：`f33e1ea`、`c6bec90`、`26fbb9c`、`35e1d2e` 四次构建报错及修复过程已归档至 [CHANGELOG.md](../CHANGELOG.md)。
+- **待实机核对**：macOS 本地签名构建流程、第 10 次构建 `f86f766` 真机弹窗锚点随动、浅深双色图标、7 套主题色切换、`ds4.1flash` 下 `AI 推荐` 稳定性与耗材倒计时实测效果。
