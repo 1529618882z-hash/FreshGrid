@@ -116,25 +116,6 @@ struct FridgeView: View {
                     .accessibilityLabel("编辑温区分格")
                 }
             }
-            .confirmationDialog("选择入库方式", isPresented: $showAddMenuDialog, titleVisibility: .visible) {
-                Button("手动录入") {
-                    openManualAdd(zone: zones.first)
-                }
-                Button("扫码入库") {
-                    showBarcodeScanner = true
-                }
-                Button("AI 拍食材 / 营养成分表") {
-                    visionBarcodeHint = nil
-                    visionImportMode = .items
-                    showVisionImport = true
-                }
-                Button("AI 拍小票 / 订单截图批量入库") {
-                    visionBarcodeHint = nil
-                    visionImportMode = .receipt
-                    showVisionImport = true
-                }
-                Button("取消", role: .cancel) {}
-            }
             .sheet(isPresented: $showZoneEditor, onDismiss: { reloadData(force: true) }) {
                 ZoneEditorSheet()
             }
@@ -382,6 +363,25 @@ struct FridgeView: View {
                 }
                 .buttonStyle(.glassProminent)
                 .tint(Color.appAccent)
+                .confirmationDialog("选择入库方式", isPresented: $showAddMenuDialog, titleVisibility: .visible) {
+                    Button("手动录入") {
+                        openManualAdd(zone: zones.first)
+                    }
+                    Button("扫码入库") {
+                        showBarcodeScanner = true
+                    }
+                    Button("AI 拍食材 / 营养成分表") {
+                        visionBarcodeHint = nil
+                        visionImportMode = .items
+                        showVisionImport = true
+                    }
+                    Button("AI 拍小票 / 订单截图批量入库") {
+                        visionBarcodeHint = nil
+                        visionImportMode = .receipt
+                        showVisionImport = true
+                    }
+                    Button("取消", role: .cancel) {}
+                }
             }
         }
     }

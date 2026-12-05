@@ -109,6 +109,15 @@ struct RecipeEditorSheet: View {
                             showDeleteConfirm = true
                         }
                         .frame(maxWidth: .infinity)
+                        .confirmationDialog("确认删除这道菜谱？", isPresented: $showDeleteConfirm, titleVisibility: .visible) {
+                            Button("删除", role: .destructive) {
+                                try? container.recipe.deleteRecipe(id: recipeId)
+                                container.notifyDataChanged()
+                                onDeleted?()
+                                dismiss()
+                            }
+                            Button("取消", role: .cancel) {}
+                        }
                     }
                 }
             }
@@ -123,15 +132,6 @@ struct RecipeEditorSheet: View {
                         .fontWeight(.semibold)
                         .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isOptimizingSOP)
                 }
-            }
-            .confirmationDialog("确认删除这道菜谱？", isPresented: $showDeleteConfirm, titleVisibility: .visible) {
-                Button("删除", role: .destructive) {
-                    try? container.recipe.deleteRecipe(id: recipeId)
-                    container.notifyDataChanged()
-                    onDeleted?()
-                    dismiss()
-                }
-                Button("取消", role: .cancel) {}
             }
             .alert("自定义食材分组", isPresented: Binding(
                 get: { customGroupIngredientId != nil },

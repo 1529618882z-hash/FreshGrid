@@ -730,6 +730,20 @@ struct FreshGridDomainTests {
         #expect(reloaded.first?.cycleDays == 14)
     }
 
+    @Test func appThemeColorPersistsAndUpdatesRegistry() {
+        let original = AppThemeColor.loadPersisted()
+        defer { AppThemeColor.savePersisted(original) }
+
+        #expect(AppThemeColor.allCases.count == 7)
+        AppThemeColor.savePersisted(.celadonBlue)
+        #expect(AppThemeColor.loadPersisted() == .celadonBlue)
+        #expect(ActiveThemeRegistry.current() == .celadonBlue)
+
+        AppThemeColor.savePersisted(.terracotta)
+        #expect(AppThemeColor.loadPersisted() == .terracotta)
+        #expect(ActiveThemeRegistry.current() == .terracotta)
+    }
+
     // MARK: - Helpers
 
     private func makeSnapshot(name: String, daysLeft: Int, urgency: ExpiryUrgency) -> InventoryItemSnapshot {

@@ -73,6 +73,14 @@ struct RecipeDetailView: View {
                         .frame(maxWidth: .infinity, minHeight: 46)
                 }
                 .buttonStyle(.glass)
+                .confirmationDialog("添加到今日哪一餐", isPresented: $showAddToPlanDialog, titleVisibility: .visible) {
+                    ForEach(MealSlot.allCases) { slot in
+                        Button(slot.title) {
+                            assignToToday(slot: slot, completed: false)
+                        }
+                    }
+                    Button("取消", role: .cancel) {}
+                }
 
                 Button {
                     showDeductionSheet = true
@@ -146,14 +154,6 @@ struct RecipeDetailView: View {
             Button("确定", role: .cancel) { aiOptimizeError = nil }
         } message: {
             Text(aiOptimizeError ?? "")
-        }
-        .confirmationDialog("添加到今日哪一餐", isPresented: $showAddToPlanDialog, titleVisibility: .visible) {
-            ForEach(MealSlot.allCases) { slot in
-                Button(slot.title) {
-                    assignToToday(slot: slot, completed: false)
-                }
-            }
-            Button("取消", role: .cancel) {}
         }
         .sheet(isPresented: $showDeductionSheet, onDismiss: reloadState) {
             DeductionConfirmSheet(

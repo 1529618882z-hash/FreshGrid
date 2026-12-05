@@ -1,5 +1,104 @@
+import os
 import SwiftUI
 import UIKit
+
+enum AppThemeColor: String, CaseIterable, Codable, Hashable, Sendable, Identifiable {
+    case sage
+    case celadonBlue
+    case terracotta
+    case oatCamel
+    case mistPlum
+    case roseClay
+    case graphite
+
+    private static let storageKey = "freshgrid.ui.themeColor"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .sage: return "鼠尾草绿"
+        case .celadonBlue: return "雾岚青蓝"
+        case .terracotta: return "暖陶赤褐"
+        case .oatCamel: return "燕麦焦糖"
+        case .mistPlum: return "烟紫藤灰"
+        case .roseClay: return "豆沙蔷薇"
+        case .graphite: return "静谧石墨"
+        }
+    }
+
+    var lightHex: UInt32 {
+        switch self {
+        case .sage: return 0x5F7A61
+        case .celadonBlue: return 0x4E6E81
+        case .terracotta: return 0xA6634B
+        case .oatCamel: return 0x8C6F4C
+        case .mistPlum: return 0x6F5F7D
+        case .roseClay: return 0x9C6268
+        case .graphite: return 0x3E4340
+        }
+    }
+
+    var darkHex: UInt32 {
+        switch self {
+        case .sage: return 0x84A586
+        case .celadonBlue: return 0x7CA0B5
+        case .terracotta: return 0xC8846B
+        case .oatCamel: return 0xB89972
+        case .mistPlum: return 0x9786A8
+        case .roseClay: return 0xBE848A
+        case .graphite: return 0x6A736E
+        }
+    }
+
+    var accentColor: Color {
+        Color(uiColor: UIColor { traits in
+            self.uiColor(for: traits, alpha: 1.0)
+        })
+    }
+
+    var softColor: Color {
+        Color(uiColor: UIColor { traits in
+            let alpha: CGFloat = traits.userInterfaceStyle == .dark ? 0.20 : 0.14
+            return self.uiColor(for: traits, alpha: alpha)
+        })
+    }
+
+    func uiColor(for traits: UITraitCollection, alpha: CGFloat = 1.0) -> UIColor {
+        let hex = traits.userInterfaceStyle == .dark ? darkHex : lightHex
+        return UIColor(
+            red: CGFloat((hex >> 16) & 0xFF) / 255.0,
+            green: CGFloat((hex >> 8) & 0xFF) / 255.0,
+            blue: CGFloat(hex & 0xFF) / 255.0,
+            alpha: alpha
+        )
+    }
+
+    static func loadPersisted() -> AppThemeColor {
+        guard let raw = UserDefaults.standard.string(forKey: storageKey),
+              let parsed = AppThemeColor(rawValue: raw) else {
+            return .sage
+        }
+        return parsed
+    }
+
+    static func savePersisted(_ theme: AppThemeColor) {
+        UserDefaults.standard.set(theme.rawValue, forKey: storageKey)
+        ActiveThemeRegistry.set(theme)
+    }
+}
+
+enum ActiveThemeRegistry {
+    private static let lock = OSAllocatedUnfairLock<AppThemeColor>(initialState: AppThemeColor.loadPersisted())
+
+    static func current() -> AppThemeColor {
+        lock.withLock { $0 }
+    }
+
+    static func set(_ theme: AppThemeColor) {
+        lock.withLock { $0 = theme }
+    }
+}
 
 enum AppRadius {
     static let zoneCard: CGFloat = 28
@@ -33,12 +132,13 @@ extension Color {
             : UIColor(white: 0.0, alpha: 0.06)
     })
 
-    static let appAccent = adaptiveColor(light: 0x5F7A61, dark: 0x84A586)
-    static let appAccentSoft = Color(uiColor: UIColor { traits in
-        traits.userInterfaceStyle == .dark
-            ? UIColor(red: 132 / 255, green: 165 / 255, blue: 134 / 255, alpha: 0.20)
-            : UIColor(red: 95 / 255, green: 122 / 255, blue: 97 / 255, alpha: 0.14)
-    })
+    static var appAccent: Color {
+        ActiveThemeRegistry.current().accentColor
+    }
+
+    static var appAccentSoft: Color {
+        ActiveThemeRegistry.current().softColor
+    }
 
     static let statusFresh = adaptiveColor(light: 0x4F8A5B, dark: 0x74B481)
     static let statusSoon = adaptiveColor(light: 0xC88A1E, dark: 0xE4AD45)

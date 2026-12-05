@@ -63,7 +63,7 @@ struct QueryZoneInventoryIntent: AppIntent {
 
 struct OpenQuickAddIntent: AppIntent {
     static let title: LocalizedStringResource = "打开快速入库"
-    static let description = IntentDescription("打开 FreshGrid 冰箱页并弹出入库选项。")
+    static let description = IntentDescription("打开鸡面家的饭冰箱页并弹出入库选项。")
     static let openAppWhenRun: Bool = true
 
     @MainActor

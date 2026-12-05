@@ -5,6 +5,7 @@ struct RootTabView: View {
 
     var body: some View {
         @Bindable var bindableContainer = container
+        let activeTheme = container.themeColor
         TabView(selection: $bindableContainer.selectedTab) {
             Tab("冰箱", systemImage: "refrigerator", value: AppTab.fridge) {
                 FridgeView()
@@ -22,7 +23,8 @@ struct RootTabView: View {
                 GlobalSearchView()
             }
         }
-        .tint(Color.appAccent)
+        .tint(activeTheme.accentColor)
+        .id(activeTheme.rawValue)
         .tabBarMinimizeBehavior(.onScrollDown)
     }
 }

@@ -36,6 +36,7 @@ final class AppContainer {
     var recipeLibraryTitle: String
     var recipeFolders: [String]
     var consumables: [ConsumableCountdown]
+    var themeColor: AppThemeColor
 
     @ObservationIgnored private var cachedAIConfig: AIConfiguration
     @ObservationIgnored private var cachedBarcodeConfig: BarcodeSourceConfig
@@ -71,6 +72,9 @@ final class AppContainer {
         self.recipeFolders = recipeFolderStore.loadFolders()
         self.consumableStore = consumableStore
         self.consumables = consumableStore.loadAll()
+        let initialTheme = AppThemeColor.loadPersisted()
+        ActiveThemeRegistry.set(initialTheme)
+        self.themeColor = initialTheme
         let multiSource = OpenFoodFactsService(configStore: barcodeConfigStore)
         self.barcodeLookup = multiSource
         self.openFoodFacts = openFoodFacts ?? multiSource
@@ -85,6 +89,11 @@ final class AppContainer {
 
     func notifyDataChanged() {
         dataRevision &+= 1
+    }
+
+    func updateThemeColor(_ theme: AppThemeColor) {
+        AppThemeColor.savePersisted(theme)
+        themeColor = theme
     }
 
     func currentAIConfiguration() -> AIConfiguration {

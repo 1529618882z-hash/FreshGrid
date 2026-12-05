@@ -19,7 +19,6 @@ struct ConsumablesView: View {
 
     @State private var filterMode: ConsumableFilterMode = .all
     @State private var editorItem: ConsumableEditorSeed? = nil
-    @State private var pendingDelete: ConsumableCountdown? = nil
     @State private var undoTargetId: UUID? = nil
     @State private var toastText: String? = nil
 
@@ -101,22 +100,6 @@ struct ConsumablesView: View {
                 container.deleteConsumable(id: id)
             }
         }
-        .confirmationDialog(
-            "确认删除「\(pendingDelete?.name ?? "")」？",
-            isPresented: Binding(
-                get: { pendingDelete != nil },
-                set: { if !$0 { pendingDelete = nil } }
-            ),
-            titleVisibility: .visible
-        ) {
-            Button("删除耗材", role: .destructive) {
-                if let target = pendingDelete {
-                    container.deleteConsumable(id: target.id)
-                }
-                pendingDelete = nil
-            }
-            Button("取消", role: .cancel) { pendingDelete = nil }
-        }
     }
 
     private func toastBanner(_ text: String) -> some View {
@@ -181,7 +164,7 @@ struct ConsumablesView: View {
                 editorItem = ConsumableEditorSeed(existing: item)
             },
             onDelete: {
-                pendingDelete = item
+                container.deleteConsumable(id: item.id)
             }
         )
     }
@@ -315,6 +298,8 @@ private struct ConsumableCountdownCard: View {
     let onEdit: () -> Void
     let onDelete: () -> Void
 
+    @State private var showDeleteConfirm = false
+
     private static func shortDate(_ date: Date, calendar: Calendar) -> String {
         let c = calendar.dateComponents([.year, .month, .day], from: date)
         return String(format: "%04d-%02d-%02d", c.year ?? 2026, c.month ?? 1, c.day ?? 1)
@@ -419,7 +404,9 @@ private struct ConsumableCountdownCard: View {
                         Label("编辑耗材", systemImage: "pencil")
                     }
                     Divider()
-                    Button(role: .destructive, action: onDelete) {
+                    Button(role: .destructive) {
+                        showDeleteConfirm = true
+                    } label: {
                         Label("删除耗材", systemImage: "trash")
                     }
                 } label: {
@@ -428,6 +415,14 @@ private struct ConsumableCountdownCard: View {
                         .foregroundStyle(.secondary)
                         .frame(width: 26, height: 26)
                         .background(Color.appSurfaceSecondary, in: Circle())
+                }
+                .confirmationDialog(
+                    "确认删除「\(item.name)」？",
+                    isPresented: $showDeleteConfirm,
+                    titleVisibility: .visible
+                ) {
+                    Button("删除耗材", role: .destructive, action: onDelete)
+                    Button("取消", role: .cancel) {}
                 }
             }
             .font(.caption2)
@@ -450,7 +445,9 @@ private struct ConsumableCountdownCard: View {
                 Label("编辑耗材", systemImage: "pencil")
             }
             Divider()
-            Button(role: .destructive, action: onDelete) {
+            Button(role: .destructive) {
+                showDeleteConfirm = true
+            } label: {
                 Label("删除耗材", systemImage: "trash")
             }
         }
@@ -628,6 +625,13 @@ private struct ConsumableEditorSheet: View {
                             showDeleteConfirm = true
                         }
                         .frame(maxWidth: .infinity)
+                        .confirmationDialog("确认删除此耗材？", isPresented: $showDeleteConfirm, titleVisibility: .visible) {
+                            Button("删除", role: .destructive) {
+                                onDelete(itemId)
+                                dismiss()
+                            }
+                            Button("取消", role: .cancel) {}
+                        }
                     }
                 }
             }
@@ -642,13 +646,6 @@ private struct ConsumableEditorSheet: View {
                         .fontWeight(.semibold)
                         .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
-            }
-            .confirmationDialog("确认删除此耗材？", isPresented: $showDeleteConfirm, titleVisibility: .visible) {
-                Button("删除", role: .destructive) {
-                    onDelete(itemId)
-                    dismiss()
-                }
-                Button("取消", role: .cancel) {}
             }
             .onAppear(perform: loadInitial)
         }

@@ -70,11 +70,9 @@ struct RecommendView: View {
 
     @State private var folderPendingRename: String? = nil
     @State private var renameFolderDraft: String = ""
-    @State private var folderPendingDelete: String? = nil
+    @State private var showActiveFolderDeleteConfirm = false
     @State private var batchAssignTargetFolder: String? = nil
 
-    // Direct recipe deletion on list page
-    @State private var recipePendingDelete: RecipeSnapshot? = nil
     @State private var bannerMessage: String? = nil
 
     // Secondary recommendation/AI sheet
@@ -274,7 +272,7 @@ struct RecommendView: View {
                 beginCreateFolder(moving: recipe)
             },
             onDelete: {
-                recipePendingDelete = recipe
+                deleteRecipe(recipe)
             }
         )
     }
@@ -344,14 +342,6 @@ struct RecommendView: View {
             get: { folderPendingRename != nil },
             set: { if !$0 { folderPendingRename = nil } }
         )
-        let deleteFolderPresented = Binding<Bool>(
-            get: { folderPendingDelete != nil },
-            set: { if !$0 { folderPendingDelete = nil } }
-        )
-        let deleteRecipePresented = Binding<Bool>(
-            get: { recipePendingDelete != nil },
-            set: { if !$0 { recipePendingDelete = nil } }
-        )
         return content
             .alert("自定义菜谱库名称", isPresented: $showRenameLibraryAlert) {
                 TextField("输入名称，如 我的减脂食谱", text: $libraryTitleDraft)
@@ -375,31 +365,6 @@ struct RecommendView: View {
                 TextField("输入新文件夹名", text: $renameFolderDraft)
                 Button("保存", action: commitRenameFolder)
                 Button("取消", role: .cancel) { folderPendingRename = nil }
-            }
-            .confirmationDialog(
-                "删除文件夹「\(folderPendingDelete ?? "")」？",
-                isPresented: deleteFolderPresented,
-                titleVisibility: .visible
-            ) {
-                Button("删除文件夹", role: .destructive, action: commitDeleteFolder)
-                Button("取消", role: .cancel) { folderPendingDelete = nil }
-            } message: {
-                Text("仅删除文件夹本身，内部菜谱会保留并归入未分类。")
-            }
-            .confirmationDialog(
-                "确认删除「\(recipePendingDelete?.title ?? "")」？",
-                isPresented: deleteRecipePresented,
-                titleVisibility: .visible
-            ) {
-                Button("删除菜谱", role: .destructive) {
-                    if let target = recipePendingDelete {
-                        deleteRecipe(target)
-                    }
-                    recipePendingDelete = nil
-                }
-                Button("取消", role: .cancel) { recipePendingDelete = nil }
-            } message: {
-                Text("删除后无法恢复。")
             }
     }
 
@@ -470,16 +435,13 @@ struct RecommendView: View {
         folderPendingRename = nil
     }
 
-    private func commitDeleteFolder() {
-        if let target = folderPendingDelete {
-            container.deleteRecipeFolder(target)
-            if activeFolder == .custom(target) {
-                activeFolder = .all
-            }
-            reloadData(force: true)
-            showBanner("已删除文件夹「\(target)」，菜谱已移回未分类。")
+    private func deleteFolder(named target: String) {
+        container.deleteRecipeFolder(target)
+        if activeFolder == .custom(target) {
+            activeFolder = .all
         }
-        folderPendingDelete = nil
+        reloadData(force: true)
+        showBanner("已删除文件夹「\(target)」，菜谱已移回未分类。")
     }
 
     private var sectionHeaderTitle: String {
@@ -695,7 +657,7 @@ struct RecommendView: View {
                                 renameFolderDraft = name
                                 folderPendingRename = name
                             },
-                            onDelete: { folderPendingDelete = name }
+                            onDelete: { deleteFolder(named: name) }
                         )
                     }
 
@@ -805,7 +767,7 @@ struct RecommendView: View {
                     Label("重命名文件夹", systemImage: "pencil")
                 }
                 Button(role: .destructive) {
-                    folderPendingDelete = name
+                    showActiveFolderDeleteConfirm = true
                 } label: {
                     Label("删除文件夹", systemImage: "trash")
                 }
@@ -814,6 +776,18 @@ struct RecommendView: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .frame(width: 28, height: 28)
+            }
+            .confirmationDialog(
+                "删除文件夹「\(name)」？",
+                isPresented: $showActiveFolderDeleteConfirm,
+                titleVisibility: .visible
+            ) {
+                Button("删除文件夹", role: .destructive) {
+                    deleteFolder(named: name)
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("仅删除文件夹本身，内部菜谱会保留并归入未分类。")
             }
         }
         .padding(.horizontal, 2)
@@ -1224,6 +1198,8 @@ private struct RecipeFolderTile: View {
     let onRename: (() -> Void)?
     let onDelete: (() -> Void)?
 
+    @State private var showDeleteConfirm = false
+
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
         HStack(spacing: 8) {
@@ -1261,9 +1237,11 @@ private struct RecipeFolderTile: View {
                             Label("重命名", systemImage: "pencil")
                         }
                     }
-                    if let onDelete {
+                    if onDelete != nil {
                         Divider()
-                        Button(role: .destructive, action: onDelete) {
+                        Button(role: .destructive) {
+                            showDeleteConfirm = true
+                        } label: {
                             Label("删除文件夹", systemImage: "trash")
                         }
                     }
@@ -1273,6 +1251,18 @@ private struct RecipeFolderTile: View {
                         .foregroundStyle(isSelected ? Color.white.opacity(0.9) : Color.secondary)
                         .frame(width: 24, height: 28)
                         .contentShape(Rectangle())
+                }
+                .confirmationDialog(
+                    "删除文件夹「\(title)」？",
+                    isPresented: $showDeleteConfirm,
+                    titleVisibility: .visible
+                ) {
+                    Button("删除文件夹", role: .destructive) {
+                        onDelete?()
+                    }
+                    Button("取消", role: .cancel) {}
+                } message: {
+                    Text("仅删除文件夹本身，内部菜谱会保留并归入未分类。")
                 }
             }
         }
@@ -1294,9 +1284,11 @@ private struct RecipeFolderTile: View {
                         Label("重命名文件夹", systemImage: "pencil")
                     }
                 }
-                if let onDelete {
+                if onDelete != nil {
                     Divider()
-                    Button(role: .destructive, action: onDelete) {
+                    Button(role: .destructive) {
+                        showDeleteConfirm = true
+                    } label: {
                         Label("删除文件夹", systemImage: "trash")
                     }
                 }
@@ -1318,6 +1310,8 @@ private struct RecipeLibraryCard: View {
     let onMoveToFolder: (String) -> Void
     let onCreateFolderAndMove: () -> Void
     let onDelete: () -> Void
+
+    @State private var showDeleteConfirm = false
 
     var body: some View {
         let recipe = result.recipe
@@ -1369,6 +1363,16 @@ private struct RecipeLibraryCard: View {
                             .contentShape(Circle())
                     }
                     .accessibilityLabel("菜谱操作菜单")
+                    .confirmationDialog(
+                        "确认删除「\(recipe.title)」？",
+                        isPresented: $showDeleteConfirm,
+                        titleVisibility: .visible
+                    ) {
+                        Button("删除菜谱", role: .destructive, action: onDelete)
+                        Button("取消", role: .cancel) {}
+                    } message: {
+                        Text("删除后无法恢复。")
+                    }
                 }
             }
 
@@ -1505,7 +1509,13 @@ private struct RecipeLibraryCard: View {
 
         Divider()
 
-        Button(role: .destructive, action: onDelete) {
+        Button(role: .destructive) {
+            if isUnsavedAIResult {
+                onDelete()
+            } else {
+                showDeleteConfirm = true
+            }
+        } label: {
             Label(isUnsavedAIResult ? "移除此推荐" : "删除菜谱", systemImage: "trash")
         }
     }

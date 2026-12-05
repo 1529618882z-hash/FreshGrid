@@ -107,6 +107,17 @@ struct KitchenView: View {
                     }
                 }
 
+                Section {
+                    themeColorPickerRow
+                } header: {
+                    HStack {
+                        Text("外观主题色")
+                        Spacer()
+                        Text(container.themeColor.title)
+                            .foregroundStyle(container.themeColor.accentColor)
+                    }
+                }
+
                 Section("通用偏好") {
                     Picker("默认启动首页", selection: $launchTab) {
                         ForEach(LaunchTabOption.allCases) { option in
@@ -187,6 +198,45 @@ struct KitchenView: View {
             .onChange(of: container.dataRevision) { _, _ in
                 loadState()
             }
+        }
+    }
+
+    private var themeColorPickerRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 12) {
+                ForEach(AppThemeColor.allCases) { option in
+                    let selected = container.themeColor == option
+                    Button {
+                        container.updateThemeColor(option)
+                    } label: {
+                        VStack(spacing: 6) {
+                            ZStack {
+                                Circle()
+                                    .fill(option.accentColor)
+                                    .frame(width: 34, height: 34)
+                                if selected {
+                                    Circle()
+                                        .strokeBorder(option.accentColor, lineWidth: 2)
+                                        .frame(width: 42, height: 42)
+                                    Image(systemName: "checkmark")
+                                        .font(.caption.weight(.bold))
+                                        .foregroundStyle(.white)
+                                }
+                            }
+                            .frame(width: 44, height: 44)
+
+                            Text(option.title)
+                                .font(.caption2.weight(selected ? .semibold : .regular))
+                                .foregroundStyle(selected ? .primary : .secondary)
+                                .lineLimit(1)
+                        }
+                        .frame(width: 54)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("主题色 \(option.title)")
+                }
+            }
+            .padding(.vertical, 4)
         }
     }
 
