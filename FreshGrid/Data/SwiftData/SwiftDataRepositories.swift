@@ -144,15 +144,22 @@ final class SwiftDataInventoryRepository: InventoryRepositoryProtocol {
     }
 
     func applyDeductions(_ candidates: [DeductionCandidate]) throws {
+        _ = try applyDeductionsReturningSnapshot(candidates)
+    }
+
+    @discardableResult
+    func applyDeductionsReturningSnapshot(_ candidates: [DeductionCandidate]) throws -> [AppliedInventoryDeduction] {
+        var applied: [AppliedInventoryDeduction] = []
         for candidate in candidates where candidate.isSelected {
             guard let item = try fetchItem(id: candidate.itemId),
                   item.status == .active else { continue }
 
             switch item.measureMode {
             case .exact:
-                let deduct = max(0, candidate.suggestedDeduction)
-                guard deduct > 0 else { continue }
-                let remaining = max(0, ((item.quantity - deduct) * 10).rounded() / 10)
+                let requested = max(0, candidate.suggestedDeduction)
+                let actual = min(item.quantity, (requested * 10).rounded() / 10)
+                guard actual > 0.001 else { continue }
+                let remaining = max(0, ((item.quantity - actual) * 10).rounded() / 10)
                 item.quantity = remaining
                 let exhausted = remaining <= 0.001
                 if exhausted {
@@ -164,13 +171,24 @@ final class SwiftDataInventoryRepository: InventoryRepositoryProtocol {
                         itemId: item.id,
                         itemNameSnapshot: item.name,
                         action: exhausted ? .consumedAll : .deducted,
-                        deltaQuantity: -deduct,
+                        deltaQuantity: -actual,
                         unit: item.unit
+                    )
+                )
+                applied.append(
+                    AppliedInventoryDeduction(
+                        itemId: item.id,
+                        itemName: item.name,
+                        measureMode: .exact,
+                        deductedQuantity: actual,
+                        unit: item.unit,
+                        wasExhausted: exhausted
                     )
                 )
 
             case .fuzzyLevel:
                 guard candidate.targetFuzzyLevel != item.fuzzyLevel else { continue }
+                let previous = item.fuzzyLevel
                 item.fuzzyLevel = candidate.targetFuzzyLevel
                 let exhausted = candidate.targetFuzzyLevel == .empty
                 if exhausted {
@@ -184,10 +202,20 @@ final class SwiftDataInventoryRepository: InventoryRepositoryProtocol {
                         action: exhausted ? .consumedAll : .deducted
                     )
                 )
+                applied.append(
+                    AppliedInventoryDeduction(
+                        itemId: item.id,
+                        itemName: item.name,
+                        measureMode: .fuzzyLevel,
+                        previousFuzzyLevel: previous,
+                        wasExhausted: exhausted
+                    )
+                )
 
             case .percentage:
                 let clamped = max(0, min(100, candidate.targetPercent))
                 guard clamped != item.remainingPercent else { continue }
+                let previous = item.remainingPercent
                 item.remainingPercent = clamped
                 let exhausted = clamped == 0
                 if exhausted {
@@ -201,9 +229,90 @@ final class SwiftDataInventoryRepository: InventoryRepositoryProtocol {
                         action: exhausted ? .consumedAll : .deducted
                     )
                 )
+                applied.append(
+                    AppliedInventoryDeduction(
+                        itemId: item.id,
+                        itemName: item.name,
+                        measureMode: .percentage,
+                        previousPercent: previous,
+                        wasExhausted: exhausted
+                    )
+                )
             }
         }
         try context.save()
+        return applied
+    }
+
+    @discardableResult
+    func restoreDeductions(_ records: [AppliedInventoryDeduction]) throws -> Int {
+        guard !records.isEmpty else { return 0 }
+        var restoredCount = 0
+        for record in records {
+            guard let item = try fetchItem(id: record.itemId),
+                  item.status != .discarded else { continue }
+
+            switch record.measureMode {
+            case .exact:
+                guard record.deductedQuantity > 0.001 else { continue }
+                let restoredDelta = RecipeMatcher.convertAmountIfCompatible(
+                    amount: record.deductedQuantity,
+                    from: record.unit,
+                    to: item.unit
+                ) ?? record.deductedQuantity
+                item.quantity = max(0, ((item.quantity + restoredDelta) * 10).rounded() / 10)
+                if item.status == .consumed && item.quantity > 0.001 {
+                    item.status = .active
+                }
+                item.updatedAt = Date()
+                context.insert(
+                    InventoryActivityLog(
+                        itemId: item.id,
+                        itemNameSnapshot: item.name,
+                        action: .adjusted,
+                        deltaQuantity: restoredDelta,
+                        unit: item.unit
+                    )
+                )
+                restoredCount += 1
+
+            case .fuzzyLevel:
+                guard let prev = record.previousFuzzyLevel else { continue }
+                item.fuzzyLevel = prev
+                if item.status == .consumed && prev != .empty {
+                    item.status = .active
+                }
+                item.updatedAt = Date()
+                context.insert(
+                    InventoryActivityLog(
+                        itemId: item.id,
+                        itemNameSnapshot: item.name,
+                        action: .adjusted
+                    )
+                )
+                restoredCount += 1
+
+            case .percentage:
+                guard let prev = record.previousPercent else { continue }
+                item.remainingPercent = max(0, min(100, prev))
+                if item.status == .consumed && item.remainingPercent > 0 {
+                    item.status = .active
+                }
+                item.updatedAt = Date()
+                context.insert(
+                    InventoryActivityLog(
+                        itemId: item.id,
+                        itemNameSnapshot: item.name,
+                        action: .adjusted
+                    )
+                )
+                restoredCount += 1
+            }
+        }
+        if restoredCount > 0 {
+            try context.save()
+        }
+        return restoredCount
     }
 
     func searchActiveItems(query: String) throws -> [InventoryItem] {
@@ -529,6 +638,13 @@ final class SwiftDataRecipeRepository: RecipeRepositoryProtocol {
         try context.save()
     }
 
+    func decrementCookedCount(id: UUID) throws {
+        guard let recipe = try fetchRecipe(id: id) else { return }
+        recipe.cookedCount = max(0, recipe.cookedCount - 1)
+        recipe.updatedAt = Date()
+        try context.save()
+    }
+
     func searchRecipes(query: String) throws -> [Recipe] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let recipes = try fetchAll()
@@ -558,9 +674,20 @@ final class SwiftDataMealPlanRepository: MealPlanRepositoryProtocol {
         )
         let list = try context.fetch(descriptor)
         let order = MealSlot.allCases
-        return list.sorted {
-            (order.firstIndex(of: $0.slot) ?? 0) < (order.firstIndex(of: $1.slot) ?? 0)
+        return list.sorted { lhs, rhs in
+            let lSlot = order.firstIndex(of: lhs.slot) ?? 0
+            let rSlot = order.firstIndex(of: rhs.slot) ?? 0
+            if lSlot != rSlot { return lSlot < rSlot }
+            if lhs.sortOrder != rhs.sortOrder { return lhs.sortOrder < rhs.sortOrder }
+            return lhs.updatedAt < rhs.updatedAt
         }
+    }
+
+    func fetchEntry(id: UUID) throws -> MealPlanEntry? {
+        let descriptor = FetchDescriptor<MealPlanEntry>(
+            predicate: #Predicate { $0.id == id }
+        )
+        return try context.fetch(descriptor).first
     }
 
     func ensureDefaultSlots(for dateKey: String) throws -> [MealPlanEntry] {
@@ -571,6 +698,7 @@ final class SwiftDataMealPlanRepository: MealPlanRepositoryProtocol {
             let entry = MealPlanEntry(
                 dateKey: dateKey,
                 slot: slot,
+                sortOrder: 0,
                 isSkipped: slot == .snack
             )
             context.insert(entry)
@@ -584,12 +712,15 @@ final class SwiftDataMealPlanRepository: MealPlanRepositoryProtocol {
 
     func setSkipped(dateKey: String, slot: MealSlot, isSkipped: Bool) throws {
         let entries = try ensureDefaultSlots(for: dateKey)
-        guard let entry = entries.first(where: { $0.slot == slot }) else { return }
-        entry.isSkipped = isSkipped
-        if isSkipped {
-            entry.isCompleted = false
+        let slotEntries = entries.filter { $0.slot == slot }
+        let now = Date()
+        for entry in slotEntries {
+            entry.isSkipped = isSkipped
+            if isSkipped {
+                entry.isCompleted = false
+            }
+            entry.updatedAt = now
         }
-        entry.updatedAt = Date()
         try context.save()
     }
 
@@ -601,17 +732,65 @@ final class SwiftDataMealPlanRepository: MealPlanRepositoryProtocol {
         markCompleted: Bool,
         deducted: Bool
     ) throws {
+        _ = try addOrFillRecipe(
+            dateKey: dateKey,
+            slot: slot,
+            targetEntryId: nil,
+            recipe: recipe,
+            servings: servings,
+            markCompleted: markCompleted,
+            deducted: deducted,
+            snapshot: []
+        )
+    }
+
+    @discardableResult
+    func addOrFillRecipe(
+        dateKey: String,
+        slot: MealSlot,
+        targetEntryId: UUID?,
+        recipe: RecipeSnapshot,
+        servings: Double,
+        markCompleted: Bool,
+        deducted: Bool,
+        snapshot: [AppliedInventoryDeduction]
+    ) throws -> MealPlanEntry {
         let entries = try ensureDefaultSlots(for: dateKey)
-        guard let entry = entries.first(where: { $0.slot == slot }) else { return }
-        entry.isSkipped = false
-        entry.recipeId = recipe.id
-        entry.customTitle = recipe.title
-        entry.servings = max(0.25, servings)
-        entry.nutrition = recipe.perServingNutrition.scaled(by: servings)
-        entry.isCompleted = markCompleted
-        entry.inventoryDeducted = deducted
-        entry.updatedAt = Date()
+        let slotEntries = entries.filter { $0.slot == slot }
+        for item in slotEntries where item.isSkipped {
+            item.isSkipped = false
+        }
+
+        let target: MealPlanEntry
+        if let targetEntryId, let existing = try fetchEntry(id: targetEntryId) {
+            let movedSlot = existing.dateKey != dateKey || existing.slot != slot
+            existing.dateKey = dateKey
+            existing.slot = slot
+            if movedSlot {
+                existing.sortOrder = (slotEntries.map(\.sortOrder).max() ?? -1) + 1
+            }
+            target = existing
+        } else if let empty = slotEntries.first(where: { !$0.hasAssignedMeal }) {
+            target = empty
+        } else {
+            let nextOrder = (slotEntries.map(\.sortOrder).max() ?? -1) + 1
+            let created = MealPlanEntry(dateKey: dateKey, slot: slot, sortOrder: nextOrder)
+            context.insert(created)
+            target = created
+        }
+
+        let clampedServings = max(0.25, servings)
+        target.isSkipped = false
+        target.recipeId = recipe.id
+        target.customTitle = recipe.title
+        target.servings = clampedServings
+        target.nutrition = recipe.perServingNutrition.scaled(by: clampedServings)
+        target.isCompleted = markCompleted
+        target.inventoryDeducted = deducted
+        target.deductionSnapshot = snapshot
+        target.updatedAt = Date()
         try context.save()
+        return target
     }
 
     func assignCustomMeal(
@@ -621,17 +800,56 @@ final class SwiftDataMealPlanRepository: MealPlanRepositoryProtocol {
         nutrition: NutritionSnapshot,
         markCompleted: Bool
     ) throws {
+        _ = try addOrFillCustomMeal(
+            dateKey: dateKey,
+            slot: slot,
+            targetEntryId: nil,
+            title: title,
+            nutrition: nutrition,
+            markCompleted: markCompleted
+        )
+    }
+
+    @discardableResult
+    func addOrFillCustomMeal(
+        dateKey: String,
+        slot: MealSlot,
+        targetEntryId: UUID?,
+        title: String,
+        nutrition: NutritionSnapshot,
+        markCompleted: Bool
+    ) throws -> MealPlanEntry {
         let entries = try ensureDefaultSlots(for: dateKey)
-        guard let entry = entries.first(where: { $0.slot == slot }) else { return }
-        entry.isSkipped = false
-        entry.recipeId = nil
-        entry.customTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        entry.servings = 1.0
-        entry.nutrition = nutrition
-        entry.isCompleted = markCompleted
-        entry.inventoryDeducted = false
-        entry.updatedAt = Date()
+        let slotEntries = entries.filter { $0.slot == slot }
+        for item in slotEntries where item.isSkipped {
+            item.isSkipped = false
+        }
+
+        let target: MealPlanEntry
+        if let targetEntryId, let existing = try fetchEntry(id: targetEntryId) {
+            existing.dateKey = dateKey
+            existing.slot = slot
+            target = existing
+        } else if let empty = slotEntries.first(where: { !$0.hasAssignedMeal }) {
+            target = empty
+        } else {
+            let nextOrder = (slotEntries.map(\.sortOrder).max() ?? -1) + 1
+            let created = MealPlanEntry(dateKey: dateKey, slot: slot, sortOrder: nextOrder)
+            context.insert(created)
+            target = created
+        }
+
+        target.isSkipped = false
+        target.recipeId = nil
+        target.customTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        target.servings = 1.0
+        target.nutrition = nutrition
+        target.isCompleted = markCompleted
+        target.inventoryDeducted = false
+        target.deductionSnapshot = []
+        target.updatedAt = Date()
         try context.save()
+        return target
     }
 
     func setCompleted(entry: MealPlanEntry, isCompleted: Bool) throws {
@@ -643,6 +861,22 @@ final class SwiftDataMealPlanRepository: MealPlanRepositoryProtocol {
         try context.save()
     }
 
+    func updateDeductionState(
+        entry: MealPlanEntry,
+        isCompleted: Bool,
+        deducted: Bool,
+        snapshot: [AppliedInventoryDeduction]
+    ) throws {
+        entry.isCompleted = isCompleted
+        if isCompleted {
+            entry.isSkipped = false
+        }
+        entry.inventoryDeducted = deducted
+        entry.deductionSnapshot = snapshot
+        entry.updatedAt = Date()
+        try context.save()
+    }
+
     func clearMeal(entry: MealPlanEntry) throws {
         entry.recipeId = nil
         entry.customTitle = nil
@@ -650,8 +884,20 @@ final class SwiftDataMealPlanRepository: MealPlanRepositoryProtocol {
         entry.nutrition = .zero
         entry.isCompleted = false
         entry.inventoryDeducted = false
+        entry.deductionSnapshot = []
         entry.updatedAt = Date()
         try context.save()
+    }
+
+    func removeMeal(entry: MealPlanEntry) throws {
+        let sameDay = try fetchEntries(for: entry.dateKey)
+        let sameSlot = sameDay.filter { $0.slot == entry.slot }
+        if sameSlot.count > 1 {
+            context.delete(entry)
+            try context.save()
+        } else {
+            try clearMeal(entry: entry)
+        }
     }
 }
 

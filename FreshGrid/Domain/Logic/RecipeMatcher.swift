@@ -1143,60 +1143,210 @@ enum RecipeMatcher {
         servings: Int,
         inventory: [InventoryItemSnapshot]
     ) -> [DeductionCandidate] {
+        buildDeductionCandidates(
+            recipe: recipe,
+            servings: Double(max(1, servings)),
+            inventory: inventory
+        )
+    }
+
+    static func buildDeductionCandidates(
+        recipe: RecipeSnapshot,
+        servings: Double,
+        inventory: [InventoryItemSnapshot],
+        skipSubstitutes: Bool = false
+    ) -> [DeductionCandidate] {
         let available = inventory.filter(\.isAvailableForCooking)
         let prepared = prepareInventory(available)
-        let scale = Double(max(1, servings)) / Double(max(1, recipe.baseServings))
-        var seenItemIds = Set<UUID>()
+        let scale = max(0.25, servings) / Double(max(1, recipe.baseServings))
+
+        var remainingByItemId: [UUID: Double] = [:]
+        for item in available where item.measureMode == .exact {
+            remainingByItemId[item.id] = max(0, item.quantity)
+        }
+
+        var indexByItemId: [UUID: Int] = [:]
         var results: [DeductionCandidate] = []
 
         for ingredient in recipe.ingredients {
-            guard let hit = bestMatch(for: ingredient.name, in: prepared),
-                  !seenItemIds.contains(hit.item.id) else {
+            let group = allMatchingItems(for: [ingredient.name], in: prepared)
+            guard !group.items.isEmpty else { continue }
+
+            let isFlexible = group.isFlexible
+            let isSubstitute = group.matchKind == .substitute
+            if skipSubstitutes && isSubstitute { continue }
+            let scaledAmount = max(0, ingredient.amount * scale)
+            let amountText = ingredient.formattedAmount(scale: scale)
+
+            let compatibleExactItems = group.items.filter { item in
+                item.measureMode == .exact
+                    && convertFlexibleAmount(amount: scaledAmount, rawUnit: ingredient.unit, to: item.unit) != nil
+            }
+
+            if !compatibleExactItems.isEmpty && scaledAmount > 0.001 {
+                var remainingRecipeAmount = scaledAmount
+                for item in compatibleExactItems {
+                    guard remainingRecipeAmount > 0.001 else { break }
+                    let availQty = remainingByItemId[item.id] ?? 0
+                    guard availQty > 0.001 else { continue }
+                    guard let neededInItemUnit = convertFlexibleAmount(
+                        amount: remainingRecipeAmount,
+                        rawUnit: ingredient.unit,
+                        to: item.unit
+                    ), neededInItemUnit > 0 else { continue }
+
+                    let roundedNeed = (neededInItemUnit * 10).rounded() / 10
+                    let take = min(availQty, max(0, roundedNeed))
+                    guard take > 0.001 else { continue }
+
+                    remainingByItemId[item.id] = max(0, ((availQty - take) * 10).rounded() / 10)
+                    let fraction = min(1.0, take / neededInItemUnit)
+                    remainingRecipeAmount = max(0, remainingRecipeAmount * (1.0 - fraction))
+
+                    if let existingIdx = indexByItemId[item.id] {
+                        let merged = min(
+                            results[existingIdx].currentQuantity,
+                            ((results[existingIdx].suggestedDeduction + take) * 10).rounded() / 10
+                        )
+                        results[existingIdx].suggestedDeduction = merged
+                        if !results[existingIdx].ingredientName.contains(ingredient.name) {
+                            results[existingIdx].ingredientName += "、\(ingredient.name)"
+                        }
+                        if !amountText.isEmpty && !results[existingIdx].recipeAmountText.isEmpty {
+                            results[existingIdx].recipeAmountText += " + \(amountText)"
+                        }
+                        results[existingIdx].isSelected = results[existingIdx].isSelected || (!isSubstitute && merged > 0)
+                    } else {
+                        indexByItemId[item.id] = results.count
+                        results.append(
+                            DeductionCandidate(
+                                itemId: item.id,
+                                itemName: item.name,
+                                ingredientName: ingredient.name,
+                                isFlexibleMatch: isFlexible,
+                                isSubstituteMatch: isSubstitute,
+                                isUnitMismatch: false,
+                                recipeAmountText: amountText,
+                                measureMode: .exact,
+                                currentQuantity: item.quantity,
+                                unit: item.unit,
+                                suggestedDeduction: take,
+                                currentFuzzyLevel: item.fuzzyLevel,
+                                targetFuzzyLevel: item.fuzzyLevel,
+                                currentPercent: item.remainingPercent,
+                                targetPercent: item.remainingPercent,
+                                isSelected: !isSubstitute || !ingredient.isPantrySeasoning
+                            )
+                        )
+                    }
+                }
                 continue
             }
-            let item = hit.item
-            seenItemIds.insert(item.id)
 
-            let scaledAmount = ingredient.amount * scale
-            let suggestedQty: Double
-            if item.measureMode == .exact {
-                let converted = convertAmount(
-                    amount: scaledAmount,
-                    from: MeasurementUnit.parseFlexible(ingredient.unit),
-                    to: item.unit
+            let anchor = group.items[0]
+            guard indexByItemId[anchor.id] == nil else { continue }
+            indexByItemId[anchor.id] = results.count
+
+            if anchor.measureMode == .exact {
+                results.append(
+                    DeductionCandidate(
+                        itemId: anchor.id,
+                        itemName: anchor.name,
+                        ingredientName: ingredient.name,
+                        isFlexibleMatch: isFlexible,
+                        isSubstituteMatch: isSubstitute,
+                        isUnitMismatch: true,
+                        recipeAmountText: amountText,
+                        measureMode: .exact,
+                        currentQuantity: anchor.quantity,
+                        unit: anchor.unit,
+                        suggestedDeduction: 0,
+                        currentFuzzyLevel: anchor.fuzzyLevel,
+                        targetFuzzyLevel: anchor.fuzzyLevel,
+                        currentPercent: anchor.remainingPercent,
+                        targetPercent: anchor.remainingPercent,
+                        isSelected: false
+                    )
                 )
-                suggestedQty = min(item.quantity, max(0, (converted * 10).rounded() / 10))
             } else {
-                suggestedQty = 0
-            }
+                let targetFuzzy: FuzzyRemainingLevel = ingredient.isPantrySeasoning
+                    ? anchor.fuzzyLevel
+                    : anchor.fuzzyLevel.steppedDown
+                let targetPercent = ingredient.isPantrySeasoning
+                    ? max(0, anchor.remainingPercent - 5)
+                    : max(0, anchor.remainingPercent - 20)
 
-            let targetFuzzy: FuzzyRemainingLevel = ingredient.isPantrySeasoning
-                ? item.fuzzyLevel
-                : item.fuzzyLevel.steppedDown
-
-            let targetPercent = ingredient.isPantrySeasoning
-                ? max(0, item.remainingPercent - 5)
-                : max(0, item.remainingPercent - 20)
-
-            results.append(
-                DeductionCandidate(
-                    itemId: item.id,
-                    itemName: item.name,
-                    ingredientName: ingredient.name,
-                    isFlexibleMatch: hit.isFlexible,
-                    measureMode: item.measureMode,
-                    currentQuantity: item.quantity,
-                    unit: item.unit,
-                    suggestedDeduction: suggestedQty,
-                    currentFuzzyLevel: item.fuzzyLevel,
-                    targetFuzzyLevel: targetFuzzy,
-                    currentPercent: item.remainingPercent,
-                    targetPercent: targetPercent,
-                    isSelected: !ingredient.isPantrySeasoning || item.measureMode == .exact
+                results.append(
+                    DeductionCandidate(
+                        itemId: anchor.id,
+                        itemName: anchor.name,
+                        ingredientName: ingredient.name,
+                        isFlexibleMatch: isFlexible,
+                        isSubstituteMatch: isSubstitute,
+                        isUnitMismatch: false,
+                        recipeAmountText: amountText,
+                        measureMode: anchor.measureMode,
+                        currentQuantity: anchor.quantity,
+                        unit: anchor.unit,
+                        suggestedDeduction: 0,
+                        currentFuzzyLevel: anchor.fuzzyLevel,
+                        targetFuzzyLevel: targetFuzzy,
+                        currentPercent: anchor.remainingPercent,
+                        targetPercent: targetPercent,
+                        isSelected: !ingredient.isPantrySeasoning
+                    )
                 )
-            )
+            }
         }
         return results
+    }
+
+    /// Silent plan auto-deduction only touches exact, unit-convertible exact/subtype matches.
+    /// Substitutes, unit mismatches, and fuzzy/percentage condiments remain manual via the adjust sheet.
+    static func buildSilentDeductionPlan(
+        recipe: RecipeSnapshot,
+        servings: Double,
+        inventory: [InventoryItemSnapshot]
+    ) -> SilentDeductionPlan {
+        let all = buildDeductionCandidates(
+            recipe: recipe,
+            servings: servings,
+            inventory: inventory,
+            skipSubstitutes: false
+        )
+        let exactAndSubtype = buildDeductionCandidates(
+            recipe: recipe,
+            servings: servings,
+            inventory: inventory,
+            skipSubstitutes: true
+        )
+        var auto: [DeductionCandidate] = []
+        var autoById: [UUID: Double] = [:]
+        for var candidate in exactAndSubtype {
+            if candidate.measureMode == .exact
+                && !candidate.isUnitMismatch
+                && !candidate.isSubstituteMatch
+                && candidate.suggestedDeduction > 0.001 {
+                candidate.isSelected = true
+                auto.append(candidate)
+                autoById[candidate.itemId] = candidate.suggestedDeduction
+            }
+        }
+        var skipped = 0
+        for candidate in all {
+            if let autoAmt = autoById[candidate.itemId] {
+                if candidate.suggestedDeduction > autoAmt + 0.001 {
+                    skipped += 1
+                }
+            } else {
+                skipped += 1
+            }
+        }
+        return SilentDeductionPlan(
+            allCandidates: all,
+            autoCandidates: auto,
+            skippedManualCount: skipped
+        )
     }
 
     static func bestMatchingInventoryItem(
@@ -1345,19 +1495,60 @@ enum RecipeMatcher {
         )
     }
 
-    static func convertAmount(
+    static func convertAmountIfCompatible(
         amount: Double,
         from source: MeasurementUnit,
         to target: MeasurementUnit
-    ) -> Double {
+    ) -> Double? {
         if source == target { return amount }
         switch (source, target) {
         case (.gram, .kilogram): return amount / 1000.0
         case (.kilogram, .gram): return amount * 1000.0
         case (.milliliter, .liter): return amount / 1000.0
         case (.liter, .milliliter): return amount * 1000.0
-        default: return amount
+        default: return nil
         }
+    }
+
+    static func convertFlexibleAmount(
+        amount: Double,
+        rawUnit: String,
+        to target: MeasurementUnit
+    ) -> Double? {
+        let u = rawUnit.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard amount > 0, !u.isEmpty, u != "适量" else { return nil }
+        switch u {
+        case "g", "克", "gram", "grams":
+            return convertAmountIfCompatible(amount: amount, from: .gram, to: target)
+        case "kg", "千克", "公斤", "kilogram":
+            return convertAmountIfCompatible(amount: amount, from: .kilogram, to: target)
+        case "斤":
+            return convertAmountIfCompatible(amount: amount * 500.0, from: .gram, to: target)
+        case "两":
+            return convertAmountIfCompatible(amount: amount * 50.0, from: .gram, to: target)
+        case "ml", "毫升", "milliliter":
+            return convertAmountIfCompatible(amount: amount, from: .milliliter, to: target)
+        case "l", "升", "liter":
+            return convertAmountIfCompatible(amount: amount, from: .liter, to: target)
+        case "个", "枚", "只", "颗", "piece":
+            return target == .piece ? amount : nil
+        case "袋", "包", "pack":
+            return target == .pack ? amount : nil
+        case "瓶", "bottle":
+            return target == .bottle ? amount : nil
+        case "份", "serving":
+            return target == .serving ? amount : nil
+        default:
+            return nil
+        }
+    }
+
+    static func convertAmount(
+        amount: Double,
+        from source: MeasurementUnit,
+        to target: MeasurementUnit
+    ) -> Double {
+        convertAmountIfCompatible(amount: amount, from: source, to: target) ?? amount
     }
 }
 

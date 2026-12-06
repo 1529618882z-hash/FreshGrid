@@ -6,8 +6,11 @@ struct RecipeDetailView: View {
     @Environment(AppContainer.self) private var container
 
     let initialRecipe: RecipeSnapshot
+    let initialPlanContext: MealPlanSourceContext?
     @State private var recipe: RecipeSnapshot
     @State private var servings: Int
+    @State private var exactPlanServings: Double? = nil
+    @State private var livePlanContext: MealPlanSourceContext? = nil
     @State private var inventorySnapshots: [InventoryItemSnapshot] = []
     @State private var showDeductionSheet = false
     @State private var showEditSheet = false
@@ -22,10 +25,29 @@ struct RecipeDetailView: View {
     @State private var timerRemainingSeconds: Int = 0
     @State private var timerTask: Task<Void, Never>? = nil
 
-    init(initialRecipe: RecipeSnapshot, initialServings: Int = 1) {
+    init(
+        initialRecipe: RecipeSnapshot,
+        initialServings: Int = 1,
+        planContext: MealPlanSourceContext? = nil
+    ) {
         self.initialRecipe = initialRecipe
+        self.initialPlanContext = planContext
         _recipe = State(initialValue: initialRecipe)
-        _servings = State(initialValue: max(1, initialServings))
+        let resolvedServings = planContext.map { max(1, Int($0.servings.rounded())) } ?? max(1, initialServings)
+        _servings = State(initialValue: resolvedServings)
+        _exactPlanServings = State(initialValue: planContext?.servings)
+        _livePlanContext = State(initialValue: planContext)
+    }
+
+    private var activeCookingServings: Double {
+        if let exact = exactPlanServings, max(1, Int(exact.rounded())) == servings {
+            return exact
+        }
+        return Double(servings)
+    }
+
+    private var isAlreadyDeductedInPlan: Bool {
+        livePlanContext?.isCompleted == true && livePlanContext?.inventoryDeducted == true
     }
 
     private var scaleFactor: Double {
@@ -64,36 +86,7 @@ struct RecipeDetailView: View {
         }
         .background(Color.appCanvas.ignoresSafeArea())
         .safeAreaInset(edge: .bottom) {
-            HStack(spacing: 10) {
-                Button {
-                    showAddToPlanDialog = true
-                } label: {
-                    Label("记入今日", systemImage: "calendar.badge.plus")
-                        .font(.subheadline.weight(.medium))
-                        .frame(maxWidth: .infinity, minHeight: 46)
-                }
-                .buttonStyle(.glass)
-                .confirmationDialog("添加到今日哪一餐", isPresented: $showAddToPlanDialog, titleVisibility: .visible) {
-                    ForEach(MealSlot.allCases) { slot in
-                        Button(slot.title) {
-                            assignToToday(slot: slot, completed: false)
-                        }
-                    }
-                    Button("取消", role: .cancel) {}
-                }
-
-                Button {
-                    showDeductionSheet = true
-                } label: {
-                    Label("我做好了", systemImage: "checkmark.circle.fill")
-                        .font(.subheadline.weight(.semibold))
-                        .frame(maxWidth: .infinity, minHeight: 46)
-                }
-                .buttonStyle(.glassProminent)
-                .tint(Color.appAccent)
-            }
-            .padding(.horizontal, AppSpacing.screenHorizontal)
-            .padding(.vertical, 10)
+            bottomActionBar
         }
         .navigationTitle(recipe.title)
         .navigationBarTitleDisplayMode(.inline)
@@ -158,13 +151,15 @@ struct RecipeDetailView: View {
         .sheet(isPresented: $showDeductionSheet, onDismiss: reloadState) {
             DeductionConfirmSheet(
                 recipe: recipe,
-                servings: servings,
-                inventory: inventorySnapshots
-            ) { loggedSlot in
-                if let slot = loggedSlot {
-                    bannerNote = "已更新库存，并同步记入今日\(slot.title)。"
-                } else {
-                    bannerNote = "已完成烹饪记录与库存扣减。"
+                cookingServings: activeCookingServings,
+                targetDateKey: livePlanContext?.dateKey ?? DateKeyFormatter.key(for: Date()),
+                planContext: livePlanContext
+            ) { outcome in
+                bannerNote = outcome.summaryText
+                if let entryId = outcome.entryId,
+                   let updated = try? container.mealPlan.fetchEntry(id: entryId) {
+                    livePlanContext = updated.makeSourceContext()
+                    exactPlanServings = updated.servings
                 }
                 reloadState()
             }
@@ -463,21 +458,61 @@ struct RecipeDetailView: View {
         container.notifyDataChanged()
     }
 
-    private func assignToToday(slot: MealSlot, completed: Bool) {
-        if (try? container.recipe.fetchRecipe(id: recipe.id)) == nil {
-            _ = try? container.recipe.saveGeneratedRecipe(recipe, favorite: recipe.isFavorite)
+    private var bottomActionBar: some View {
+        HStack(spacing: 10) {
+            Button {
+                showAddToPlanDialog = true
+            } label: {
+                Label(livePlanContext == nil ? "排入计划" : "另排一餐", systemImage: "calendar.badge.plus")
+                    .font(.subheadline.weight(.medium))
+                    .frame(maxWidth: .infinity, minHeight: 46)
+            }
+            .buttonStyle(.glass)
+            .confirmationDialog("排入今日哪一餐（仅待吃，不扣库存）", isPresented: $showAddToPlanDialog, titleVisibility: .visible) {
+                ForEach(MealSlot.allCases) { slot in
+                    Button(slot.title) {
+                        assignToToday(slot: slot)
+                    }
+                }
+                Button("取消", role: .cancel) {}
+            }
+
+            Button {
+                showDeductionSheet = true
+            } label: {
+                Label(
+                    isAlreadyDeductedInPlan ? "调整库存扣减" : "做好并记入",
+                    systemImage: isAlreadyDeductedInPlan ? "slider.horizontal.3" : "checkmark.circle.fill"
+                )
+                .font(.subheadline.weight(.semibold))
+                .frame(maxWidth: .infinity, minHeight: 46)
+            }
+            .buttonStyle(.glassProminent)
+            .tint(Color.appAccent)
         }
+        .padding(.horizontal, AppSpacing.screenHorizontal)
+        .padding(.vertical, 10)
+    }
+
+    private func assignToToday(slot: MealSlot) {
         let key = DateKeyFormatter.key(for: Date())
-        try? container.mealPlan.assignRecipe(
+        if let outcome = container.assignRecipeToPlan(
             dateKey: key,
             slot: slot,
+            targetEntryId: nil,
             recipe: recipe,
             servings: Double(servings),
-            markCompleted: completed,
-            deducted: false
-        )
-        container.notifyDataChanged()
-        bannerNote = "已加入今日\(slot.title)计划。"
+            markCompleted: false,
+            deductInventory: false
+        ) {
+            bannerNote = "\(outcome.summaryText)（勾选已食用时自动扣库存）"
+            if livePlanContext == nil,
+               let entryId = outcome.entryId,
+               let saved = try? container.mealPlan.fetchEntry(id: entryId) {
+                livePlanContext = saved.makeSourceContext()
+                exactPlanServings = saved.servings
+            }
+        }
     }
 
     private func reloadState() {
@@ -486,6 +521,14 @@ struct RecipeDetailView: View {
         if let saved = try? container.recipe.fetchRecipe(id: recipe.id) {
             recipe.isFavorite = saved.isFavorite
             recipe.cookedCount = saved.cookedCount
+        }
+        if let ctxId = livePlanContext?.entryId {
+            if let entry = try? container.mealPlan.fetchEntry(id: ctxId),
+               entry.recipeId == recipe.id {
+                livePlanContext = entry.makeSourceContext()
+            } else {
+                livePlanContext = nil
+            }
         }
     }
 

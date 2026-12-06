@@ -352,12 +352,57 @@ enum IngredientStockMatchState: Hashable, Sendable {
     }
 }
 
+struct AppliedInventoryDeduction: Codable, Hashable, Sendable, Identifiable {
+    var id: UUID { itemId }
+    var itemId: UUID
+    var itemName: String
+    var measureMode: MeasureMode
+    var deductedQuantity: Double = 0
+    var unit: MeasurementUnit = .gram
+    var previousFuzzyLevel: FuzzyRemainingLevel? = nil
+    var previousPercent: Int? = nil
+    var wasExhausted: Bool = false
+}
+
+struct MealPlanSourceContext: Hashable, Sendable {
+    var entryId: UUID
+    var dateKey: String
+    var slot: MealSlot
+    var servings: Double
+    var isCompleted: Bool
+    var inventoryDeducted: Bool
+}
+
+struct SilentDeductionPlan: Hashable, Sendable {
+    var allCandidates: [DeductionCandidate]
+    var autoCandidates: [DeductionCandidate]
+    var skippedManualCount: Int
+}
+
+struct MealSyncOutcome: Hashable, Sendable, Identifiable {
+    var id: UUID = UUID()
+    var entryId: UUID?
+    var recipeId: UUID?
+    var dateKey: String
+    var slot: MealSlot
+    var servings: Double
+    var deductedItemsCount: Int = 0
+    var restoredItemsCount: Int = 0
+    var skippedManualCount: Int = 0
+    var summaryText: String
+    var canAdjust: Bool = false
+    var canUndoComplete: Bool = false
+}
+
 struct DeductionCandidate: Hashable, Sendable, Identifiable {
     var id: UUID { itemId }
     var itemId: UUID
     var itemName: String
     var ingredientName: String
     var isFlexibleMatch: Bool = false
+    var isSubstituteMatch: Bool = false
+    var isUnitMismatch: Bool = false
+    var recipeAmountText: String = ""
     var measureMode: MeasureMode
     var currentQuantity: Double
     var unit: MeasurementUnit

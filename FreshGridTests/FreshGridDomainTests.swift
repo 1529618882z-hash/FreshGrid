@@ -1095,6 +1095,334 @@ struct FreshGridDomainTests {
         #expect(reverse?.matchKind == .exact)
     }
 
+    @Test func convertAmountIfCompatibleBlocksUnitMismatchAndSplitsFIFOBatches() {
+        #expect(RecipeMatcher.convertAmountIfCompatible(amount: 12, from: .gram, to: .pack) == nil)
+        #expect(RecipeMatcher.convertFlexibleAmount(amount: 12, rawUnit: "g", to: .pack) == nil)
+        #expect(RecipeMatcher.convertFlexibleAmount(amount: 1, rawUnit: "斤", to: .gram) == 500)
+        #expect(RecipeMatcher.convertFlexibleAmount(amount: 2, rawUnit: "两", to: .gram) == 100)
+
+        let chiliPacks = InventoryItemSnapshot(
+            id: UUID(), name: "小米椒", brand: nil, itemKind: .fresh, categoryTag: "chili",
+            zoneName: "冷藏区", zoneType: .chilled, measureMode: .exact, quantity: 3, unit: .pack,
+            fuzzyLevel: .full, remainingPercent: 100, isOpened: false, expiryAt: nil,
+            daysRemaining: 7, urgency: .fresh, nutrition: .zero, nutritionBasis: .per100g
+        )
+        let tenderloin = InventoryItemSnapshot(
+            id: UUID(), name: "牛里脊", brand: nil, itemKind: .fresh, categoryTag: "beefTenderloin",
+            zoneName: "冷藏区", zoneType: .chilled, measureMode: .exact, quantity: 120, unit: .gram,
+            fuzzyLevel: .full, remainingPercent: 100, isOpened: false,
+            expiryAt: Calendar.current.date(byAdding: .day, value: 1, to: Date()),
+            daysRemaining: 1, urgency: .urgent, nutrition: .zero, nutritionBasis: .per100g
+        )
+        let upperBlade = InventoryItemSnapshot(
+            id: UUID(), name: "牛上脑", brand: nil, itemKind: .fresh, categoryTag: "beefGeneric",
+            zoneName: "冷藏区", zoneType: .chilled, measureMode: .exact, quantity: 150, unit: .gram,
+            fuzzyLevel: .full, remainingPercent: 100, isOpened: false,
+            expiryAt: Calendar.current.date(byAdding: .day, value: 5, to: Date()),
+            daysRemaining: 5, urgency: .fresh, nutrition: .zero, nutritionBasis: .per100g
+        )
+
+        let recipe = RecipeSnapshot(
+            id: UUID(), title: "小炒牛肉", summary: "", source: .importedText,
+            baseServings: 1, prepMinutes: 15, flavorTags: ["咸鲜"], goalTags: ["增肌"],
+            includesInstantFood: false, requiredCookwareCodes: ["wok"],
+            ingredients: [
+                RecipeIngredient(name: "牛肉", amount: 200, unit: "g"),
+                RecipeIngredient(name: "小米辣", amount: 12, unit: "g")
+            ],
+            steps: [], perServingNutrition: .zero, isFavorite: false, cookedCount: 0, matchReason: nil
+        )
+
+        let candidates = RecipeMatcher.buildDeductionCandidates(
+            recipe: recipe,
+            servings: 1.0,
+            inventory: [upperBlade, chiliPacks, tenderloin]
+        )
+        let tendCand = candidates.first(where: { $0.itemName == "牛里脊" })!
+        let bladeCand = candidates.first(where: { $0.itemName == "牛上脑" })!
+        let chiliCand = candidates.first(where: { $0.itemName == "小米椒" })!
+
+        #expect(tendCand.suggestedDeduction == 120)
+        #expect(bladeCand.suggestedDeduction == 80)
+        #expect(tendCand.isSelected == true && bladeCand.isSelected == true)
+        #expect(chiliCand.isUnitMismatch == true)
+        #expect(chiliCand.suggestedDeduction == 0)
+        #expect(chiliCand.isSelected == false)
+    }
+
+    @Test func silentDeductionPlanOnlyAutoDeductsExactAndSubtype() {
+        let tenderloin = makeSnapshot(name: "牛里脊", daysLeft: 4, urgency: .fresh)
+        let greenPepper = InventoryItemSnapshot(
+            id: UUID(), name: "青椒", brand: nil, itemKind: .fresh, categoryTag: "greenPepper",
+            zoneName: "冷藏区", zoneType: .chilled, measureMode: .exact, quantity: 190, unit: .gram,
+            fuzzyLevel: .full, remainingPercent: 100, isOpened: false, expiryAt: nil,
+            daysRemaining: 6, urgency: .fresh, nutrition: .zero, nutritionBasis: .per100g
+        )
+        let basil = makeSnapshot(name: "罗勒", daysLeft: 4, urgency: .fresh)
+        let chiliPacks = InventoryItemSnapshot(
+            id: UUID(), name: "小米椒", brand: nil, itemKind: .fresh, categoryTag: "chili",
+            zoneName: "冷藏区", zoneType: .chilled, measureMode: .exact, quantity: 3, unit: .pack,
+            fuzzyLevel: .full, remainingPercent: 100, isOpened: false, expiryAt: nil,
+            daysRemaining: 6, urgency: .fresh, nutrition: .zero, nutritionBasis: .per100g
+        )
+        let soySauce = InventoryItemSnapshot(
+            id: UUID(), name: "生抽", brand: nil, itemKind: .condiment, categoryTag: "soySauce",
+            zoneName: "常温橱柜", zoneType: .pantry, measureMode: .fuzzyLevel, quantity: 1, unit: .bottle,
+            fuzzyLevel: .full, remainingPercent: 100, isOpened: true, expiryAt: nil,
+            daysRemaining: 90, urgency: .fresh, nutrition: .zero, nutritionBasis: .per100ml
+        )
+
+        let recipe = RecipeSnapshot(
+            id: UUID(), title: "过油肉测试", summary: "", source: .importedText,
+            baseServings: 1, prepMinutes: 20, flavorTags: ["咸鲜"], goalTags: ["均衡"],
+            includesInstantFood: false, requiredCookwareCodes: ["wok"],
+            ingredients: [
+                RecipeIngredient(name: "牛肉", amount: 100, unit: "g"),
+                RecipeIngredient(name: "青椒", amount: 75, unit: "g"),
+                RecipeIngredient(name: "红椒", amount: 75, unit: "g"),
+                RecipeIngredient(name: "打抛叶", amount: 15, unit: "g"),
+                RecipeIngredient(name: "小米辣", amount: 12, unit: "g"),
+                RecipeIngredient(name: "生抽", amount: 10, unit: "ml", isPantrySeasoning: true)
+            ],
+            steps: [], perServingNutrition: .zero, isFavorite: false, cookedCount: 0, matchReason: nil
+        )
+
+        let plan = RecipeMatcher.buildSilentDeductionPlan(
+            recipe: recipe,
+            servings: 1.0,
+            inventory: [tenderloin, greenPepper, basil, chiliPacks, soySauce]
+        )
+        #expect(plan.autoCandidates.count == 2)
+        #expect(plan.autoCandidates.first(where: { $0.itemName == "牛里脊" })?.suggestedDeduction == 100)
+        #expect(plan.autoCandidates.first(where: { $0.itemName == "青椒" })?.suggestedDeduction == 75)
+        #expect(plan.skippedManualCount == 4)
+    }
+
+    @Test @MainActor func mealPlanSilentCompleteUncompleteAdjustAndExhaustionRollback() throws {
+        let modelContainer = AppModelContainerFactory.makeContainer(inMemory: true)
+        let ctx = modelContainer.mainContext
+        let invRepo = SwiftDataInventoryRepository(context: ctx)
+        let recRepo = SwiftDataRecipeRepository(context: ctx)
+        let planRepo = SwiftDataMealPlanRepository(context: ctx)
+        let zones = try invRepo.fetchZones()
+
+        let beef = InventoryItem(
+            name: "牛里脊",
+            itemKind: .fresh,
+            zone: zones.first,
+            measureMode: .exact,
+            quantity: 200,
+            unit: .gram
+        )
+        let chili = InventoryItem(
+            name: "小米椒",
+            itemKind: .fresh,
+            zone: zones.first,
+            measureMode: .exact,
+            quantity: 3,
+            unit: .pack
+        )
+        try invRepo.addItem(beef)
+        try invRepo.addItem(chili)
+
+        let dish = RecipeSnapshot(
+            id: UUID(), title: "香菜咖喱碎牛肉", summary: "", source: .importedText,
+            baseServings: 1, prepMinutes: 20, flavorTags: ["咸鲜"], goalTags: ["均衡"],
+            includesInstantFood: false, requiredCookwareCodes: ["wok"],
+            ingredients: [
+                RecipeIngredient(name: "牛肉", amount: 200, unit: "g"),
+                RecipeIngredient(name: "小米辣", amount: 12, unit: "g")
+            ],
+            steps: [],
+            perServingNutrition: NutritionSnapshot(kcal: 723, proteinG: 45, carbsG: 40, fatG: 42),
+            isFavorite: false, cookedCount: 0, matchReason: nil
+        )
+        _ = try recRepo.upsertRecipe(dish)
+
+        let entry = try planRepo.addOrFillRecipe(
+            dateKey: "2026-12-07",
+            slot: .lunch,
+            targetEntryId: nil,
+            recipe: dish,
+            servings: 1.0,
+            markCompleted: false,
+            deducted: false,
+            snapshot: []
+        )
+
+        // Check off silently: 牛里脊 200g exhausted, 小米椒 3袋 untouched
+        let checked = try MealInventoryCoordinator.completeEntrySilently(
+            entry: entry,
+            deductInventory: true,
+            inventoryRepo: invRepo,
+            recipeRepo: recRepo,
+            mealPlanRepo: planRepo
+        )
+        #expect(checked.deductedItemsCount == 1)
+        #expect(checked.skippedManualCount == 1)
+        #expect(entry.isCompleted == true)
+        #expect(entry.inventoryDeducted == true)
+        #expect(entry.deductionSnapshot.count == 1)
+        #expect((try invRepo.fetchItem(id: beef.id))?.status == .consumed)
+        #expect((try invRepo.fetchItem(id: beef.id))?.quantity == 0)
+        #expect((try invRepo.fetchItem(id: chili.id))?.quantity == 3)
+        #expect((try recRepo.fetchRecipe(id: dish.id))?.cookedCount == 1)
+
+        // Uncheck: 牛里脊 revived to 200g active & cookedCount returns to 0
+        let unchecked = try MealInventoryCoordinator.uncompleteEntry(
+            entry: entry,
+            inventoryRepo: invRepo,
+            recipeRepo: recRepo,
+            mealPlanRepo: planRepo
+        )
+        #expect(unchecked.restoredItemsCount == 1)
+        #expect(entry.isCompleted == false)
+        #expect(entry.inventoryDeducted == false)
+        #expect(entry.deductionSnapshot.isEmpty)
+        #expect((try invRepo.fetchItem(id: beef.id))?.status == .active)
+        #expect((try invRepo.fetchItem(id: beef.id))?.quantity == 200)
+        #expect((try recRepo.fetchRecipe(id: dish.id))?.cookedCount == 0)
+
+        // Re-check, preview adjustment virtually restores 200g, save 150g without double cookedCount
+        _ = try MealInventoryCoordinator.completeEntrySilently(
+            entry: entry,
+            deductInventory: true,
+            inventoryRepo: invRepo,
+            recipeRepo: recRepo,
+            mealPlanRepo: planRepo
+        )
+        var previewCandidates = MealInventoryCoordinator.buildAdjustmentCandidates(
+            recipe: dish,
+            servings: 1.0,
+            inventoryRepo: invRepo,
+            existingSnapshot: entry.deductionSnapshot
+        )
+        let beefIdx = previewCandidates.firstIndex(where: { $0.itemId == beef.id })!
+        #expect(previewCandidates[beefIdx].currentQuantity == 200)
+        #expect(previewCandidates[beefIdx].suggestedDeduction == 200)
+        #expect(previewCandidates[beefIdx].isSelected == true)
+
+        previewCandidates[beefIdx].suggestedDeduction = 150
+        _ = try MealInventoryCoordinator.completeRecipeFromSheet(
+            recipe: dish,
+            dateKey: "2026-12-07",
+            slot: .lunch,
+            targetEntryId: entry.id,
+            loggedServings: 1.0,
+            logToPlan: true,
+            candidates: previewCandidates,
+            inventoryRepo: invRepo,
+            recipeRepo: recRepo,
+            mealPlanRepo: planRepo
+        )
+        #expect((try invRepo.fetchItem(id: beef.id))?.status == .active)
+        #expect((try invRepo.fetchItem(id: beef.id))?.quantity == 50)
+        #expect((try recRepo.fetchRecipe(id: dish.id))?.cookedCount == 1)
+
+        // Skipping lunch refunds the 150g back to 200g
+        let skipOutcome = try MealInventoryCoordinator.rollbackAndSetSlotSkipped(
+            dateKey: "2026-12-07",
+            slot: .lunch,
+            isSkipped: true,
+            inventoryRepo: invRepo,
+            recipeRepo: recRepo,
+            mealPlanRepo: planRepo
+        )
+        #expect(skipOutcome?.restoredItemsCount == 1)
+        #expect((try invRepo.fetchItem(id: beef.id))?.quantity == 200)
+        #expect((try recRepo.fetchRecipe(id: dish.id))?.cookedCount == 0)
+    }
+
+    @Test @MainActor func mealPlanSupportsMultipleDishesPerSlotAndLinksPendingEntry() throws {
+        let modelContainer = AppModelContainerFactory.makeContainer(inMemory: true)
+        let ctx = modelContainer.mainContext
+        let invRepo = SwiftDataInventoryRepository(context: ctx)
+        let recRepo = SwiftDataRecipeRepository(context: ctx)
+        let planRepo = SwiftDataMealPlanRepository(context: ctx)
+
+        let dishA = makeRecipe(title: "香菜咖喱碎牛肉", cookware: ["wok"], ingredients: ["牛肉"])
+        let dishB = makeRecipe(title: "蒜蓉西兰花", cookware: ["wok"], ingredients: ["西兰花"])
+
+        let outA = try MealInventoryCoordinator.assignAndOptionallyCompleteRecipe(
+            dateKey: "2026-12-07",
+            slot: .lunch,
+            targetEntryId: nil,
+            recipe: dishA,
+            servings: 1.0,
+            markCompleted: false,
+            deductInventory: false,
+            inventoryRepo: invRepo,
+            recipeRepo: recRepo,
+            mealPlanRepo: planRepo
+        )
+        let outB = try MealInventoryCoordinator.assignAndOptionallyCompleteRecipe(
+            dateKey: "2026-12-07",
+            slot: .lunch,
+            targetEntryId: nil,
+            recipe: dishB,
+            servings: 1.0,
+            markCompleted: true,
+            deductInventory: false,
+            inventoryRepo: invRepo,
+            recipeRepo: recRepo,
+            mealPlanRepo: planRepo
+        )
+        let outCustom = try MealInventoryCoordinator.assignCustomMealWithRollback(
+            dateKey: "2026-12-07",
+            slot: .lunch,
+            targetEntryId: nil,
+            title: "无糖豆浆",
+            nutrition: NutritionSnapshot(kcal: 110, proteinG: 8, carbsG: 6, fatG: 5),
+            markCompleted: true,
+            inventoryRepo: invRepo,
+            recipeRepo: recRepo,
+            mealPlanRepo: planRepo
+        )
+
+        let lunchRows = try planRepo.fetchEntries(for: "2026-12-07").filter { $0.slot == .lunch && $0.hasAssignedMeal }
+        #expect(lunchRows.count == 3)
+
+        // Pending lookup returns dishA and updates it in place instead of appending a 4th row
+        let pending = MealInventoryCoordinator.findMatchingPendingEntry(
+            recipeId: dishA.id,
+            dateKey: "2026-12-07",
+            mealPlanRepo: planRepo
+        )
+        #expect(pending?.id == outA.entryId)
+
+        _ = try MealInventoryCoordinator.completeRecipeFromSheet(
+            recipe: dishA,
+            dateKey: "2026-12-07",
+            slot: .lunch,
+            targetEntryId: pending?.id,
+            loggedServings: 1.0,
+            logToPlan: true,
+            candidates: [],
+            inventoryRepo: invRepo,
+            recipeRepo: recRepo,
+            mealPlanRepo: planRepo
+        )
+        let afterComplete = try planRepo.fetchEntries(for: "2026-12-07").filter { $0.slot == .lunch && $0.hasAssignedMeal }
+        #expect(afterComplete.count == 3)
+        #expect(afterComplete.allSatisfy(\.isCompleted))
+
+        // Removing extra rows preserves remaining rows; removing last row leaves 1 clean empty placeholder
+        if let eB = try planRepo.fetchEntry(id: outB.entryId!) {
+            try planRepo.removeMeal(entry: eB)
+        }
+        #expect((try planRepo.fetchEntries(for: "2026-12-07").filter { $0.slot == .lunch && $0.hasAssignedMeal }).count == 2)
+
+        if let eA = try planRepo.fetchEntry(id: outA.entryId!) {
+            try planRepo.removeMeal(entry: eA)
+        }
+        if let eC = try planRepo.fetchEntry(id: outCustom.entryId!) {
+            try planRepo.removeMeal(entry: eC)
+        }
+        let finalLunch = try planRepo.fetchEntries(for: "2026-12-07").filter { $0.slot == .lunch }
+        #expect(finalLunch.count == 1)
+        #expect(finalLunch[0].hasAssignedMeal == false)
+    }
+
     // MARK: - Helpers
 
     private func makeSnapshot(name: String, daysLeft: Int, urgency: ExpiryUrgency) -> InventoryItemSnapshot {

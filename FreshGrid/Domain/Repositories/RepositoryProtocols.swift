@@ -15,6 +15,10 @@ protocol InventoryRepositoryProtocol {
     func markConsumed(_ item: InventoryItem) throws
     func markDiscarded(_ item: InventoryItem) throws
     func applyDeductions(_ candidates: [DeductionCandidate]) throws
+    @discardableResult
+    func applyDeductionsReturningSnapshot(_ candidates: [DeductionCandidate]) throws -> [AppliedInventoryDeduction]
+    @discardableResult
+    func restoreDeductions(_ records: [AppliedInventoryDeduction]) throws -> Int
     func searchActiveItems(query: String) throws -> [InventoryItem]
 }
 
@@ -46,18 +50,47 @@ protocol RecipeRepositoryProtocol {
     func renameFolder(from oldName: String, to newName: String) throws
     func clearFolder(named folderName: String) throws
     func incrementCookedCount(id: UUID) throws
+    func decrementCookedCount(id: UUID) throws
     func searchRecipes(query: String) throws -> [Recipe]
 }
 
 @MainActor
 protocol MealPlanRepositoryProtocol {
     func fetchEntries(for dateKey: String) throws -> [MealPlanEntry]
+    func fetchEntry(id: UUID) throws -> MealPlanEntry?
     func ensureDefaultSlots(for dateKey: String) throws -> [MealPlanEntry]
     func setSkipped(dateKey: String, slot: MealSlot, isSkipped: Bool) throws
     func assignRecipe(dateKey: String, slot: MealSlot, recipe: RecipeSnapshot, servings: Double, markCompleted: Bool, deducted: Bool) throws
+    @discardableResult
+    func addOrFillRecipe(
+        dateKey: String,
+        slot: MealSlot,
+        targetEntryId: UUID?,
+        recipe: RecipeSnapshot,
+        servings: Double,
+        markCompleted: Bool,
+        deducted: Bool,
+        snapshot: [AppliedInventoryDeduction]
+    ) throws -> MealPlanEntry
     func assignCustomMeal(dateKey: String, slot: MealSlot, title: String, nutrition: NutritionSnapshot, markCompleted: Bool) throws
+    @discardableResult
+    func addOrFillCustomMeal(
+        dateKey: String,
+        slot: MealSlot,
+        targetEntryId: UUID?,
+        title: String,
+        nutrition: NutritionSnapshot,
+        markCompleted: Bool
+    ) throws -> MealPlanEntry
     func setCompleted(entry: MealPlanEntry, isCompleted: Bool) throws
+    func updateDeductionState(
+        entry: MealPlanEntry,
+        isCompleted: Bool,
+        deducted: Bool,
+        snapshot: [AppliedInventoryDeduction]
+    ) throws
     func clearMeal(entry: MealPlanEntry) throws
+    func removeMeal(entry: MealPlanEntry) throws
 }
 
 @MainActor

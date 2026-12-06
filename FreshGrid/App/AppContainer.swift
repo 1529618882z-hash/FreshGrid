@@ -123,6 +123,152 @@ final class AppContainer {
         notifyDataChanged()
     }
 
+    @discardableResult
+    func completePlanEntrySilently(_ entry: MealPlanEntry, deductInventory: Bool = true) -> MealSyncOutcome? {
+        guard let outcome = try? MealInventoryCoordinator.completeEntrySilently(
+            entry: entry,
+            deductInventory: deductInventory,
+            inventoryRepo: inventory,
+            recipeRepo: recipe,
+            mealPlanRepo: mealPlan
+        ) else { return nil }
+        notifyDataChanged()
+        if outcome.deductedItemsCount > 0 {
+            syncExpiryNotifications()
+        }
+        return outcome
+    }
+
+    @discardableResult
+    func uncompletePlanEntry(_ entry: MealPlanEntry) -> MealSyncOutcome? {
+        guard let outcome = try? MealInventoryCoordinator.uncompleteEntry(
+            entry: entry,
+            inventoryRepo: inventory,
+            recipeRepo: recipe,
+            mealPlanRepo: mealPlan
+        ) else { return nil }
+        notifyDataChanged()
+        if outcome.restoredItemsCount > 0 {
+            syncExpiryNotifications()
+        }
+        return outcome
+    }
+
+    @discardableResult
+    func removePlanEntryWithRollback(_ entry: MealPlanEntry) -> MealSyncOutcome? {
+        guard let outcome = try? MealInventoryCoordinator.rollbackAndRemoveEntry(
+            entry: entry,
+            inventoryRepo: inventory,
+            recipeRepo: recipe,
+            mealPlanRepo: mealPlan
+        ) else { return nil }
+        notifyDataChanged()
+        if outcome.restoredItemsCount > 0 {
+            syncExpiryNotifications()
+        }
+        return outcome
+    }
+
+    @discardableResult
+    func setPlanSlotSkippedWithRollback(dateKey: String, slot: MealSlot, isSkipped: Bool) -> MealSyncOutcome? {
+        let outcome = try? MealInventoryCoordinator.rollbackAndSetSlotSkipped(
+            dateKey: dateKey,
+            slot: slot,
+            isSkipped: isSkipped,
+            inventoryRepo: inventory,
+            recipeRepo: recipe,
+            mealPlanRepo: mealPlan
+        )
+        notifyDataChanged()
+        if (outcome?.restoredItemsCount ?? 0) > 0 {
+            syncExpiryNotifications()
+        }
+        return outcome
+    }
+
+    @discardableResult
+    func assignRecipeToPlan(
+        dateKey: String,
+        slot: MealSlot,
+        targetEntryId: UUID? = nil,
+        recipe snapshot: RecipeSnapshot,
+        servings: Double,
+        markCompleted: Bool,
+        deductInventory: Bool
+    ) -> MealSyncOutcome? {
+        guard let outcome = try? MealInventoryCoordinator.assignAndOptionallyCompleteRecipe(
+            dateKey: dateKey,
+            slot: slot,
+            targetEntryId: targetEntryId,
+            recipe: snapshot,
+            servings: servings,
+            markCompleted: markCompleted,
+            deductInventory: deductInventory,
+            inventoryRepo: inventory,
+            recipeRepo: recipe,
+            mealPlanRepo: mealPlan
+        ) else { return nil }
+        notifyDataChanged()
+        if outcome.deductedItemsCount > 0 || outcome.restoredItemsCount > 0 {
+            syncExpiryNotifications()
+        }
+        return outcome
+    }
+
+    @discardableResult
+    func assignCustomMealToPlan(
+        dateKey: String,
+        slot: MealSlot,
+        targetEntryId: UUID? = nil,
+        title: String,
+        nutrition: NutritionSnapshot,
+        markCompleted: Bool
+    ) -> MealSyncOutcome? {
+        guard let outcome = try? MealInventoryCoordinator.assignCustomMealWithRollback(
+            dateKey: dateKey,
+            slot: slot,
+            targetEntryId: targetEntryId,
+            title: title,
+            nutrition: nutrition,
+            markCompleted: markCompleted,
+            inventoryRepo: inventory,
+            recipeRepo: recipe,
+            mealPlanRepo: mealPlan
+        ) else { return nil }
+        notifyDataChanged()
+        if outcome.restoredItemsCount > 0 {
+            syncExpiryNotifications()
+        }
+        return outcome
+    }
+
+    @discardableResult
+    func completeRecipeWithSheet(
+        recipe snapshot: RecipeSnapshot,
+        dateKey: String,
+        slot: MealSlot,
+        targetEntryId: UUID?,
+        loggedServings: Double,
+        logToPlan: Bool,
+        candidates: [DeductionCandidate]
+    ) -> MealSyncOutcome? {
+        guard let outcome = try? MealInventoryCoordinator.completeRecipeFromSheet(
+            recipe: snapshot,
+            dateKey: dateKey,
+            slot: slot,
+            targetEntryId: targetEntryId,
+            loggedServings: loggedServings,
+            logToPlan: logToPlan,
+            candidates: candidates,
+            inventoryRepo: inventory,
+            recipeRepo: recipe,
+            mealPlanRepo: mealPlan
+        ) else { return nil }
+        notifyDataChanged()
+        syncExpiryNotifications()
+        return outcome
+    }
+
     func currentAIConfiguration() -> AIConfiguration {
         _ = aiConfigRevision
         return cachedAIConfig
