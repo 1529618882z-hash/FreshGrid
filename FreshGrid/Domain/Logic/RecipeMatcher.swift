@@ -952,7 +952,7 @@ enum RecipeMatcher {
             isOpened: false,
             expiryAt: nil,
             daysRemaining: nil,
-            urgency: .none,
+            urgency: .fresh,
             nutrition: .zero,
             nutritionBasis: .per100g
         )
@@ -1265,7 +1265,7 @@ enum RecipeMatcher {
         guard !prepared.entries.isEmpty, !queryNames.isEmpty else { return .empty }
         let aliasRules = ActiveIngredientAliasRegistry.compiledSnapshot()
 
-        var querySets: [(alts: [PreparedQueryAlt], hasMulti: Bool)] = []
+        var querySets: [(alts: [PreparedQueryAlt], hasMultiple: Bool)] = []
         var isGenericParentQuery = false
         for query in queryNames {
             let q = prepareQueryAlts(for: query)
@@ -1284,7 +1284,7 @@ enum RecipeMatcher {
         for entry in prepared.entries {
             var bestForEntry: (tier: Int, kind: InventoryMatchKind)? = nil
             for q in querySets {
-                if let res = scoreEntry(entry, against: q.alts, hasMultipleAlts: q.hasMulti, aliasRules: aliasRules) {
+                if let res = scoreEntry(entry, against: q.alts, hasMultipleAlts: q.hasMultiple, aliasRules: aliasRules) {
                     if let cur = bestForEntry {
                         if res.tier < cur.tier {
                             bestForEntry = (res.tier, res.matchKind)
