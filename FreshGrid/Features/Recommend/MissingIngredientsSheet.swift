@@ -52,6 +52,7 @@ struct MissingIngredientsSheet: View {
     @State private var inventorySnapshots: [InventoryItemSnapshot] = []
     @State private var zones: [StorageZone] = []
     @State private var quickRestockSeed: ItemEditorSeed? = nil
+    @State private var bindingAliasEntry: IngredientGapEntry? = nil
     @State private var report: RecipeGapReport = RecipeGapReport(selections: [], entries: [])
     @State private var missingCountByRecipeId: [UUID: Int] = [:]
     @State private var copiedNotice: Bool = false
@@ -73,7 +74,10 @@ struct MissingIngredientsSheet: View {
             if q.isEmpty { return true }
             return rec.title.lowercased().contains(q)
                 || rec.folderName.lowercased().contains(q)
-                || rec.ingredients.contains(where: { $0.name.lowercased().contains(q) })
+                || rec.ingredients.contains(where: {
+                    $0.name.lowercased().contains(q)
+                        || RecipeMatcher.matchesSearchQuery(q, itemName: $0.name)
+                })
         }
         return base.sorted { lhs, rhs in
             let lSel = servingsByRecipeId[lhs.id] != nil
@@ -116,6 +120,9 @@ struct MissingIngredientsSheet: View {
             }
             .sheet(item: $quickRestockSeed, onDismiss: refreshInventoryAndReport) { itemSeed in
                 ItemEditorSheet(seed: itemSeed, zones: zones)
+            }
+            .sheet(item: $bindingAliasEntry, onDismiss: refreshInventoryAndReport) { entry in
+                BindInventoryAliasSheet(recipeTerm: entry.displayName, inventoryItems: inventorySnapshots)
             }
             .onAppear(perform: initializeIfNeeded)
             .onChange(of: container.dataRevision) { _, _ in
@@ -712,23 +719,44 @@ struct MissingIngredientsSheet: View {
                 }
 
                 if showRestock {
-                    Button {
-                        openQuickRestock(for: entry)
-                    } label: {
-                        Text("+ 入库")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(Color.appAccent)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(Color.appAccentSoft, in: Capsule())
-                    }
-                    .buttonStyle(.plain)
+                    rowActionButtons(for: entry)
                 }
             }
         }
         .padding(.horizontal, 11)
         .padding(.vertical, 10)
         .appConcentricTile(minimumRadius: AppRadius.zoneTileMinimum)
+    }
+
+    @ViewBuilder
+    private func rowActionButtons(for entry: IngredientGapEntry) -> some View {
+        HStack(spacing: 5) {
+            if !inventorySnapshots.isEmpty {
+                Button {
+                    bindingAliasEntry = entry
+                } label: {
+                    Text("关联库内")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(Color.appSurfaceSecondary, in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+
+            Button {
+                openQuickRestock(for: entry)
+            } label: {
+                Text("+ 入库")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(Color.appAccent)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Color.appAccentSoft, in: Capsule())
+            }
+            .buttonStyle(.plain)
+        }
     }
 
     private func tagPill(_ text: String, color: Color) -> some View {

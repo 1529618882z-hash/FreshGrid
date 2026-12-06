@@ -408,6 +408,8 @@ struct RecipeDetailView: View {
         let color: Color
         switch state {
         case .abundant: color = .statusFresh
+        case .subtypeMatch(_, let days):
+            color = (days != nil && days! <= 3) ? .statusSoon : .statusFresh
         case .expiringSoon: color = .statusSoon
         case .substitute(_, let days):
             color = (days != nil && days! <= 3) ? .statusSoon : .appAccent

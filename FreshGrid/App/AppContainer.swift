@@ -20,6 +20,7 @@ final class AppContainer {
     let barcodeConfigStore: BarcodeSourceConfigStore
     let recipeFolderStore: RecipeFolderStore
     let consumableStore: ConsumableCountdownStore
+    let aliasStore: IngredientAliasStore
     let barcodeLookup: OpenFoodFactsService
     let openFoodFacts: any OpenFoodFactsServiceProtocol
     let cutoutService: any CutoutServiceProtocol
@@ -36,6 +37,7 @@ final class AppContainer {
     var recipeLibraryTitle: String
     var recipeFolders: [String]
     var consumables: [ConsumableCountdown]
+    var customAliases: [IngredientAliasRule]
     var themeColor: AppThemeColor
 
     @ObservationIgnored private var cachedAIConfig: AIConfiguration
@@ -48,6 +50,7 @@ final class AppContainer {
         barcodeConfigStore: BarcodeSourceConfigStore = BarcodeSourceConfigStore(),
         recipeFolderStore: RecipeFolderStore = RecipeFolderStore(),
         consumableStore: ConsumableCountdownStore = ConsumableCountdownStore(),
+        aliasStore: IngredientAliasStore = IngredientAliasStore(),
         openFoodFacts: (any OpenFoodFactsServiceProtocol)? = nil,
         cutoutService: any CutoutServiceProtocol = VisionCutoutService(),
         mediaStore: MediaFileStore = .shared,
@@ -72,6 +75,10 @@ final class AppContainer {
         self.recipeFolders = recipeFolderStore.loadFolders()
         self.consumableStore = consumableStore
         self.consumables = consumableStore.loadAll()
+        self.aliasStore = aliasStore
+        let loadedAliases = aliasStore.loadAll()
+        ActiveIngredientAliasRegistry.set(loadedAliases)
+        self.customAliases = loadedAliases
         let initialTheme = AppThemeColor.loadPersisted()
         ActiveThemeRegistry.set(initialTheme)
         self.themeColor = initialTheme
@@ -94,6 +101,26 @@ final class AppContainer {
     func updateThemeColor(_ theme: AppThemeColor) {
         AppThemeColor.savePersisted(theme)
         themeColor = theme
+    }
+
+    @discardableResult
+    func addIngredientAlias(recipeTerm: String, inventoryTerm: String) -> Bool {
+        let before = customAliases.count
+        let updated = aliasStore.add(recipeTerm: recipeTerm, inventoryTerm: inventoryTerm)
+        ActiveIngredientAliasRegistry.set(updated)
+        customAliases = updated
+        if updated.count != before {
+            notifyDataChanged()
+            return true
+        }
+        return false
+    }
+
+    func deleteIngredientAlias(id: UUID) {
+        let updated = aliasStore.delete(id: id)
+        ActiveIngredientAliasRegistry.set(updated)
+        customAliases = updated
+        notifyDataChanged()
     }
 
     func currentAIConfiguration() -> AIConfiguration {

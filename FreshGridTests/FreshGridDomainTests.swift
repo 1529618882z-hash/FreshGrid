@@ -842,6 +842,259 @@ struct FreshGridDomainTests {
         #expect(RecipeMatcher.canonicalCore("小米椒") == "小米辣")
     }
 
+    @Test func beefPrefersWholeTenderloinOverMincedAndSupportsUpperBlade() {
+        let mincedBeef = makeSnapshot(name: "谷饲黄牛肉馅", daysLeft: 1, urgency: .urgent)
+        let stewBeef = makeSnapshot(name: "牛腩", daysLeft: 2, urgency: .soon)
+        let tenderloin = makeSnapshot(name: "牛里脊", daysLeft: 5, urgency: .fresh)
+        let upperBlade = makeSnapshot(name: "牛上脑", daysLeft: 6, urgency: .fresh)
+
+        let wholeOverMinced = RecipeMatcher.bestMatch(for: "牛肉", in: [mincedBeef, stewBeef, tenderloin])
+        #expect(wholeOverMinced?.item.name == "牛里脊")
+        #expect(wholeOverMinced?.matchKind == .subtype)
+        #expect(wholeOverMinced?.isFlexible == true)
+
+        let stewOverMinced = RecipeMatcher.bestMatch(for: "牛肉", in: [mincedBeef, stewBeef])
+        #expect(stewOverMinced?.item.name == "牛腩")
+        #expect(stewOverMinced?.matchKind == .substitute)
+
+        let mincedFallback = RecipeMatcher.bestMatch(for: "牛肉", in: [mincedBeef])
+        #expect(mincedFallback?.item.name == "谷饲黄牛肉馅")
+        #expect(mincedFallback?.matchKind == .substitute)
+
+        let bladeHit = RecipeMatcher.bestMatch(for: "牛肉", in: [upperBlade])
+        #expect(bladeHit?.item.name == "牛上脑")
+        #expect(bladeHit?.matchKind == .subtype)
+
+        let crossCutHit = RecipeMatcher.bestMatch(for: "牛上脑", in: [tenderloin])
+        #expect(crossCutHit?.item.name == "牛里脊")
+        #expect(crossCutHit?.matchKind == .substitute)
+
+        let minceQuery = RecipeMatcher.bestMatch(for: "牛肉馅", in: [tenderloin, mincedBeef])
+        #expect(minceQuery?.item.name == "谷饲黄牛肉馅")
+        #expect(minceQuery?.matchKind == .subtype)
+
+        let state = RecipeMatcher.ingredientMatchState(
+            ingredient: RecipeIngredient(name: "牛肉", amount: 200, unit: "g"),
+            inventory: [mincedBeef, tenderloin]
+        )
+        #expect(state == .subtypeMatch(itemName: "牛里脊", daysLeft: 5))
+    }
+
+    @Test func processedFoodsAndCondimentsDoNotFalseMatchRawIngredients() {
+        #expect(RecipeMatcher.bestMatch(for: "番茄", in: [
+            makeSnapshot(name: "番茄酱", daysLeft: 30, urgency: .fresh),
+            makeSnapshot(name: "番茄底料", daysLeft: 30, urgency: .fresh)
+        ]) == nil)
+
+        #expect(RecipeMatcher.bestMatch(for: "牛肉", in: [
+            makeSnapshot(name: "牛肉丸", daysLeft: 30, urgency: .fresh),
+            makeSnapshot(name: "牛肉干", daysLeft: 30, urgency: .fresh),
+            makeSnapshot(name: "卤牛肉", daysLeft: 5, urgency: .fresh),
+            makeSnapshot(name: "牛油果", daysLeft: 5, urgency: .fresh),
+            makeSnapshot(name: "牛油", daysLeft: 30, urgency: .fresh)
+        ]) == nil)
+
+        #expect(RecipeMatcher.bestMatch(for: "鸡蛋", in: [
+            makeSnapshot(name: "鸡蛋面", daysLeft: 90, urgency: .fresh),
+            makeSnapshot(name: "蛋挞", daysLeft: 3, urgency: .soon),
+            makeSnapshot(name: "蛋糕", daysLeft: 3, urgency: .soon),
+            makeSnapshot(name: "皮蛋", daysLeft: 30, urgency: .fresh),
+            makeSnapshot(name: "咸鸭蛋", daysLeft: 30, urgency: .fresh)
+        ]) == nil)
+
+        #expect(RecipeMatcher.bestMatch(for: "牛奶", in: [
+            makeSnapshot(name: "牛奶吐司", daysLeft: 3, urgency: .soon),
+            makeSnapshot(name: "高钙奶粉", daysLeft: 180, urgency: .fresh)
+        ]) == nil)
+
+        #expect(RecipeMatcher.bestMatch(for: "青椒", in: [
+            makeSnapshot(name: "辣椒油", daysLeft: 90, urgency: .fresh),
+            makeSnapshot(name: "辣椒面", daysLeft: 90, urgency: .fresh),
+            makeSnapshot(name: "剁椒", daysLeft: 90, urgency: .fresh),
+            makeSnapshot(name: "小米椒", daysLeft: 7, urgency: .fresh)
+        ]) == nil)
+
+        #expect(RecipeMatcher.bestMatch(for: "大蒜", in: [
+            makeSnapshot(name: "蒜蓉酱", daysLeft: 60, urgency: .fresh)
+        ]) == nil)
+
+        #expect(RecipeMatcher.bestMatch(for: "鸡肉", in: [
+            makeSnapshot(name: "鸡精", daysLeft: 180, urgency: .fresh),
+            makeSnapshot(name: "鸡爪", daysLeft: 4, urgency: .fresh)
+        ]) == nil)
+
+        #expect(RecipeMatcher.bestMatch(for: "鱼", in: [
+            makeSnapshot(name: "鱼露", daysLeft: 180, urgency: .fresh),
+            makeSnapshot(name: "鱼丸", daysLeft: 30, urgency: .fresh),
+            makeSnapshot(name: "鱿鱼", daysLeft: 4, urgency: .fresh),
+            makeSnapshot(name: "鲍鱼", daysLeft: 4, urgency: .fresh)
+        ]) == nil)
+
+        #expect(RecipeMatcher.bestMatch(for: "虾仁", in: [
+            makeSnapshot(name: "虾油", daysLeft: 180, urgency: .fresh),
+            makeSnapshot(name: "虾滑", daysLeft: 30, urgency: .fresh),
+            makeSnapshot(name: "虾皮", daysLeft: 90, urgency: .fresh)
+        ]) == nil)
+
+        #expect(RecipeMatcher.bestMatch(for: "炒制用油", in: [
+            makeSnapshot(name: "蚝油", daysLeft: 90, urgency: .fresh),
+            makeSnapshot(name: "香油", daysLeft: 90, urgency: .fresh),
+            makeSnapshot(name: "辣椒油", daysLeft: 90, urgency: .fresh)
+        ]) == nil)
+
+        let avocadoOilHit = RecipeMatcher.bestMatch(for: "炒制用油", in: [
+            makeSnapshot(name: "牛油果油", daysLeft: 90, urgency: .fresh)
+        ])
+        #expect(avocadoOilHit?.item.name == "牛油果油")
+        #expect(avocadoOilHit?.matchKind == .subtype)
+
+        #expect(RecipeMatcher.bestMatch(for: "生抽", in: [
+            makeSnapshot(name: "红烧酱油", daysLeft: 90, urgency: .fresh),
+            makeSnapshot(name: "老抽", daysLeft: 90, urgency: .fresh)
+        ]) == nil)
+
+        #expect(RecipeMatcher.bestMatch(for: "花生", in: [
+            makeSnapshot(name: "花生油", daysLeft: 90, urgency: .fresh),
+            makeSnapshot(name: "花生酱", daysLeft: 90, urgency: .fresh)
+        ]) == nil)
+
+        #expect(RecipeMatcher.bestMatch(for: "黑胡椒", in: [
+            makeSnapshot(name: "黑椒酱", daysLeft: 60, urgency: .fresh),
+            makeSnapshot(name: "黑椒汁", daysLeft: 60, urgency: .fresh)
+        ]) == nil)
+
+        let a2Milk = makeSnapshot(name: "A2β-酪蛋白鲜牛奶", daysLeft: 7, urgency: .fresh)
+        let a2Hit = RecipeMatcher.bestMatch(for: "牛奶", in: [a2Milk])
+        #expect(a2Hit?.item.name == "A2β-酪蛋白鲜牛奶")
+        #expect(a2Hit?.matchKind == .subtype)
+
+        let taggedMilk = InventoryItemSnapshot(
+            id: UUID(), name: "特仑苏", brand: nil, itemKind: .fresh, categoryTag: "wholeMilk",
+            zoneName: "冷藏区", zoneType: .chilled, measureMode: .exact, quantity: 2, unit: .bottle,
+            fuzzyLevel: .full, remainingPercent: 100, isOpened: false, expiryAt: nil,
+            daysRemaining: 10, urgency: .fresh, nutrition: .zero, nutritionBasis: .per100ml
+        )
+        let taggedHit = RecipeMatcher.bestMatch(for: "牛奶", in: [taggedMilk])
+        #expect(taggedHit?.item.name == "特仑苏")
+        #expect(taggedHit?.matchKind == .substitute)
+
+        #expect(RecipeMatcher.matchesSearchQuery("牛肉", itemName: "牛里脊") == true)
+        #expect(RecipeMatcher.matchesSearchQuery("牛肉", itemName: "牛上脑") == true)
+        #expect(RecipeMatcher.matchesSearchQuery("牛肉", itemName: "牛油果") == false)
+    }
+
+    @Test func gapAnalyzerTreatsSubtypeAsSufficientAndTracksSharedStockAcrossCuts() {
+        let tenderloin = InventoryItemSnapshot(
+            id: UUID(), name: "牛里脊", brand: nil, itemKind: .fresh, categoryTag: "beefTenderloin",
+            zoneName: "冷藏区", zoneType: .chilled, measureMode: .exact, quantity: 230, unit: .gram,
+            fuzzyLevel: .full, remainingPercent: 100, isOpened: false, expiryAt: nil,
+            daysRemaining: 3, urgency: .soon, nutrition: .zero, nutritionBasis: .per100g
+        )
+        let mincedBeef = InventoryItemSnapshot(
+            id: UUID(), name: "谷饲黄牛肉馅", brand: nil, itemKind: .fresh, categoryTag: "beefMince",
+            zoneName: "冷藏区", zoneType: .chilled, measureMode: .exact, quantity: 180, unit: .gram,
+            fuzzyLevel: .full, remainingPercent: 100, isOpened: false, expiryAt: nil,
+            daysRemaining: 2, urgency: .soon, nutrition: .zero, nutritionBasis: .per100g
+        )
+        let upperBlade = InventoryItemSnapshot(
+            id: UUID(), name: "牛上脑", brand: nil, itemKind: .fresh, categoryTag: "beefGeneric",
+            zoneName: "冷藏区", zoneType: .chilled, measureMode: .exact, quantity: 150, unit: .gram,
+            fuzzyLevel: .full, remainingPercent: 100, isOpened: false, expiryAt: nil,
+            daysRemaining: 5, urgency: .fresh, nutrition: .zero, nutritionBasis: .per100g
+        )
+
+        let noodleDish = RecipeSnapshot(
+            id: UUID(), title: "过油肉拌面", summary: "", source: .importedText,
+            baseServings: 1, prepMinutes: 20, flavorTags: ["咸鲜"], goalTags: ["均衡"],
+            includesInstantFood: false, requiredCookwareCodes: ["wok"],
+            ingredients: [RecipeIngredient(name: "牛肉", amount: 200, unit: "g")],
+            steps: [], perServingNutrition: .zero, isFavorite: false, cookedCount: 0, matchReason: nil
+        )
+        let filletDish = RecipeSnapshot(
+            id: UUID(), title: "黑椒牛里脊", summary: "", source: .importedText,
+            baseServings: 1, prepMinutes: 15, flavorTags: ["咸鲜"], goalTags: ["增肌"],
+            includesInstantFood: false, requiredCookwareCodes: ["wok"],
+            ingredients: [RecipeIngredient(name: "牛里脊", amount: 150, unit: "g")],
+            steps: [], perServingNutrition: .zero, isFavorite: false, cookedCount: 0, matchReason: nil
+        )
+
+        // Single generic beef dish should match 牛里脊 (230g >= 200g) as sufficient and exclude 牛肉馅
+        let singleReport = RecipeGapAnalyzer.analyze(
+            selections: [RecipeSelectionItem(recipe: noodleDish, servings: 1)],
+            inventory: [mincedBeef, tenderloin]
+        )
+        let singleBeef = singleReport.entries.first(where: { $0.displayName == "牛肉" })!
+        #expect(singleBeef.status == .sufficient)
+        #expect(singleBeef.matchedItemNames == ["牛里脊"])
+        #expect(singleBeef.stockSummaryText?.contains("牛里脊") == true)
+        #expect(singleReport.missingMainCount == 0)
+        #expect(singleReport.attentionMainCount == 0)
+
+        // Two dishes contending for the same 230g 牛里脊 (150g + 200g = 350g -> short 120g)
+        let contendedReport = RecipeGapAnalyzer.analyze(
+            selections: [
+                RecipeSelectionItem(recipe: noodleDish, servings: 1),
+                RecipeSelectionItem(recipe: filletDish, servings: 1)
+            ],
+            inventory: [tenderloin]
+        )
+        let exactCut = contendedReport.entries.first(where: { $0.displayName == "牛里脊" })!
+        let genericCut = contendedReport.entries.first(where: { $0.displayName == "牛肉" })!
+        #expect(exactCut.status == .sufficient)
+        #expect(genericCut.status == .insufficient)
+        #expect(genericCut.missingText == "还差 120g")
+        #expect(genericCut.suggestedRestockAmount == 120)
+        #expect(genericCut.stockSummaryText?.contains("已供他菜 150g") == true)
+
+        // Adding 牛上脑 150g lets generic 牛肉 sum remaining 80g 牛里脊 + 150g 牛上脑 = 230g >= 200g
+        let combinedReport = RecipeGapAnalyzer.analyze(
+            selections: [
+                RecipeSelectionItem(recipe: noodleDish, servings: 1),
+                RecipeSelectionItem(recipe: filletDish, servings: 1)
+            ],
+            inventory: [tenderloin, upperBlade, mincedBeef]
+        )
+        #expect(combinedReport.missingMainCount == 0)
+        let combinedGeneric = combinedReport.entries.first(where: { $0.displayName == "牛肉" })!
+        #expect(combinedGeneric.status == .sufficient)
+        #expect(combinedGeneric.matchedItemNames.contains("牛里脊"))
+        #expect(combinedGeneric.matchedItemNames.contains("牛上脑"))
+        #expect(!combinedGeneric.matchedItemNames.contains("谷饲黄牛肉馅"))
+    }
+
+    @Test func customIngredientAliasOverridesMatchingSymmetricallyAndPersists() {
+        let storageKey = "freshgrid.test.aliases.\(UUID().uuidString)"
+        let store = IngredientAliasStore(storageKey: storageKey)
+        let added = store.add(recipeTerm: "秘制嫩肉", inventoryTerm: "山姆一号切块")
+        #expect(added.count == 1)
+        let ruleId = added[0].id
+        defer {
+            UserDefaults.standard.removeObject(forKey: storageKey)
+            let cleaned = ActiveIngredientAliasRegistry.current().filter { $0.id != ruleId }
+            ActiveIngredientAliasRegistry.set(cleaned)
+        }
+
+        let reloaded = store.loadAll()
+        #expect(reloaded.count == 1)
+        #expect(reloaded[0].recipeTerm == "秘制嫩肉")
+        #expect(reloaded[0].inventoryTerm == "山姆一号切块")
+
+        var active = ActiveIngredientAliasRegistry.current()
+        active.append(added[0])
+        ActiveIngredientAliasRegistry.set(active)
+
+        let samItem = makeSnapshot(name: "山姆一号切块", daysLeft: 4, urgency: .fresh)
+        let forward = RecipeMatcher.bestMatch(for: "秘制嫩肉", in: [samItem])
+        #expect(forward?.item.name == "山姆一号切块")
+        #expect(forward?.matchKind == .exact)
+        #expect(forward?.isFlexible == false)
+
+        let reverseItem = makeSnapshot(name: "秘制嫩肉", daysLeft: 4, urgency: .fresh)
+        let reverse = RecipeMatcher.bestMatch(for: "山姆一号切块", in: [reverseItem])
+        #expect(reverse?.item.name == "秘制嫩肉")
+        #expect(reverse?.matchKind == .exact)
+    }
+
     // MARK: - Helpers
 
     private func makeSnapshot(name: String, daysLeft: Int, urgency: ExpiryUrgency) -> InventoryItemSnapshot {

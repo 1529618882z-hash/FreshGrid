@@ -20,7 +20,7 @@ struct GlobalSearchView: View {
                 if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     Section("快捷检索建议") {
                         FlowChipsLayout(spacing: 8) {
-                            ForEach(["鸡胸肉", "鸡蛋", "番茄", "电饭煲", "减脂", "速食"], id: \.self) { keyword in
+                            ForEach(["牛肉", "鸡胸肉", "鸡蛋", "番茄", "电饭煲", "减脂", "速食"], id: \.self) { keyword in
                                 SelectableCapsuleChip(title: keyword, isSelected: false) {
                                     query = keyword
                                 }
@@ -154,6 +154,7 @@ struct GlobalSearchView: View {
                     || (item.brand?.lowercased().contains(trimmed) ?? false)
                     || (item.zone?.name.lowercased().contains(trimmed) ?? false)
                     || (item.barcode?.contains(trimmed) ?? false)
+                    || RecipeMatcher.matchesSearchQuery(trimmed, itemName: item.name, categoryTag: item.categoryTag)
             }
             matchedRecipes = allRecipeSnapshots.filter { rec in
                 rec.title.lowercased().contains(trimmed)
@@ -161,7 +162,10 @@ struct GlobalSearchView: View {
                     || rec.folderName.lowercased().contains(trimmed)
                     || rec.flavorTags.contains(where: { $0.lowercased().contains(trimmed) })
                     || rec.goalTags.contains(where: { $0.lowercased().contains(trimmed) })
-                    || rec.ingredients.contains(where: { $0.name.lowercased().contains(trimmed) })
+                    || rec.ingredients.contains(where: {
+                        $0.name.lowercased().contains(trimmed)
+                            || RecipeMatcher.matchesSearchQuery(trimmed, itemName: $0.name)
+                    })
             }
         }
     }

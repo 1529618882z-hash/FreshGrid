@@ -325,6 +325,7 @@ struct RecipeMatchResult: Hashable, Sendable, Identifiable {
 
 enum IngredientStockMatchState: Hashable, Sendable {
     case abundant(itemName: String)
+    case subtypeMatch(itemName: String, daysLeft: Int?)
     case expiringSoon(itemName: String, daysLeft: Int)
     case substitute(itemName: String, daysLeft: Int?)
     case lowStock(itemName: String)
@@ -333,6 +334,11 @@ enum IngredientStockMatchState: Hashable, Sendable {
     var label: String {
         switch self {
         case .abundant: return "在库充足"
+        case .subtypeMatch(let name, let days):
+            if let days, days <= 3 {
+                return days <= 0 ? "有 \(name)·今日到期" : "有 \(name)·剩\(days)天"
+            }
+            return "有 \(name)"
         case .expiringSoon(_, let days):
             return days <= 0 ? "今日到期" : "剩 \(days) 天"
         case .substitute(let name, let days):

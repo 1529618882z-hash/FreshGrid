@@ -117,6 +117,12 @@ enum RecipeGapAnalyzer {
         var usages: [RecipeIngredientUsage] = []
     }
 
+    private struct RemainingStock {
+        let dimension: QuantityDimension
+        let originalBase: Double
+        var remainingBase: Double
+    }
+
     static func analyze(
         selections: [RecipeSelectionItem],
         inventory: [InventoryItemSnapshot]
@@ -175,9 +181,40 @@ enum RecipeGapAnalyzer {
         }
 
         let prepared = RecipeMatcher.prepareInventory(available)
-        let entries: [IngredientGapEntry] = order.compactMap { key in
+        var stockPool: [UUID: RemainingStock] = [:]
+        stockPool.reserveCapacity(available.count)
+        for item in available where item.measureMode == .exact {
+            let itemNorm = normalizeQuantity(amount: item.quantity, unit: item.unit.displaySymbol, isSeasoning: false)
+            stockPool[item.id] = RemainingStock(
+                dimension: itemNorm.dimension,
+                originalBase: itemNorm.baseAmount,
+                remainingBase: itemNorm.baseAmount
+            )
+        }
+
+        // Pre-match every accumulator and allocate exact stock from most-specific tier first
+        // so specific cuts (e.g. 牛里脊) reserve stock before generic parents (e.g. 牛肉).
+        let planned: [(index: Int, acc: Accumulator, matchGroup: InventoryMatchGroup)] = order.enumerated().compactMap { idx, key in
             guard let acc = buckets[key] else { return nil }
-            return buildEntry(from: acc, prepared: prepared, allAvailable: available)
+            let group = RecipeMatcher.allMatchingItems(for: acc.rawQueryNames, in: prepared)
+            return (idx, acc, group)
+        }
+
+        let allocationOrder = planned.sorted { lhs, rhs in
+            if lhs.matchGroup.tier != rhs.matchGroup.tier {
+                return lhs.matchGroup.tier < rhs.matchGroup.tier
+            }
+            if lhs.acc.allSeasoning != rhs.acc.allSeasoning {
+                return !lhs.acc.allSeasoning
+            }
+            if lhs.acc.allOptional != rhs.acc.allOptional {
+                return !lhs.acc.allOptional
+            }
+            return lhs.index < rhs.index
+        }
+
+        let entries: [IngredientGapEntry] = allocationOrder.map { item in
+            buildEntry(from: item.acc, matchGroup: item.matchGroup, stockPool: &stockPool)
         }
 
         let sorted = entries.sorted { lhs, rhs in
@@ -290,14 +327,11 @@ enum RecipeGapAnalyzer {
 
     private static func buildEntry(
         from acc: Accumulator,
-        prepared: RecipeMatcher.PreparedInventory,
-        allAvailable: [InventoryItemSnapshot]
+        matchGroup: InventoryMatchGroup,
+        stockPool: inout [UUID: RemainingStock]
     ) -> IngredientGapEntry {
         let requiredText = formatRequiredSummary(acc)
         let singleDim = singleQuantifiedDimension(acc)
-
-        // Find all matching batches in inventory using best-tier match (preferring exact batches over substitutes)
-        let matchGroup = findMatchingItems(queryNames: acc.rawQueryNames, prepared: prepared, allAvailable: allAvailable)
 
         guard !matchGroup.items.isEmpty else {
             let restock = suggestedRestock(for: singleDim)
@@ -319,9 +353,23 @@ enum RecipeGapAnalyzer {
         }
 
         let matchedItems = matchGroup.items
-        let isFlexible = matchGroup.isFlexible
+        let matchKind = matchGroup.matchKind
+        let isFlexible = matchKind != .exact
+        let isSubstitute = matchKind == .substitute
+        let okStatus: IngredientGapStatus = isSubstitute ? .substitute : .sufficient
         let uniqueNames = deduplicatedNames(matchedItems.map(\.name))
-        let stockLabelPrefix = isFlexible ? "可替代：\(uniqueNames.joined(separator: "、")) " : "库内 "
+        let namesLabel = uniqueNames.prefix(2).joined(separator: "、")
+        let showMatchedNames = matchKind == .subtype
+            || (uniqueNames.count == 1 && uniqueNames[0] != acc.displayName)
+            || uniqueNames.count > 1
+        let stockLabelPrefix: String
+        if isSubstitute {
+            stockLabelPrefix = "可替代：\(uniqueNames.joined(separator: "、")) "
+        } else if showMatchedNames {
+            stockLabelPrefix = "库内 \(namesLabel) "
+        } else {
+            stockLabelPrefix = "库内 "
+        }
         let exactItems = matchedItems.filter { $0.measureMode == .exact }
 
         // If requirement is unquantified ("适量"), only warn when fuzzy/percentage stock is critically low
@@ -345,7 +393,7 @@ enum RecipeGapAnalyzer {
                 )
             }
             let hasMixedQuantities = (acc.massGrams > 0 ? 1 : 0) + (acc.volumeMl > 0 ? 1 : 0) + acc.discreteOrder.count > 1
-            let status: IngredientGapStatus = hasMixedQuantities ? .verifyAmount : (isFlexible ? .substitute : .sufficient)
+            let status: IngredientGapStatus = hasMixedQuantities ? .verifyAmount : okStatus
             return IngredientGapEntry(
                 id: acc.key,
                 displayName: acc.displayName,
@@ -363,17 +411,20 @@ enum RecipeGapAnalyzer {
             )
         }
 
-        // Exact unit comparison when at least one matched item shares the exact dimension
-        var convertibleStockBase: Double = 0
+        // Exact unit comparison using shared remaining stock pool (FIFO order from RecipeMatcher)
+        var convertibleItemIds: [UUID] = []
+        var convertibleRemainingBase: Double = 0
+        var allocatedElsewhereBase: Double = 0
         var hasConvertibleExact = false
         var hasInconvertibleStock = false
 
         for item in matchedItems {
             switch item.measureMode {
             case .exact:
-                let itemNorm = normalizeQuantity(amount: item.quantity, unit: item.unit.displaySymbol, isSeasoning: false)
-                if itemNorm.dimension == req.dimension {
-                    convertibleStockBase += itemNorm.baseAmount
+                if let entry = stockPool[item.id], entry.dimension == req.dimension {
+                    convertibleItemIds.append(item.id)
+                    convertibleRemainingBase += entry.remainingBase
+                    allocatedElsewhereBase += max(0, entry.originalBase - entry.remainingBase)
                     hasConvertibleExact = true
                 } else {
                     hasInconvertibleStock = true
@@ -384,13 +435,20 @@ enum RecipeGapAnalyzer {
         }
 
         if hasConvertibleExact && !hasInconvertibleStock {
-            let formattedStock = formatDimensionAmount(req.dimension, baseAmount: convertibleStockBase)
-            let stockDesc = isFlexible
-                ? "可替代「\(uniqueNames.first ?? "")」\(formattedStock)"
-                : "库内 \(formattedStock)"
+            let formattedStock = formatDimensionAmount(req.dimension, baseAmount: convertibleRemainingBase)
+            let stockDesc = formatExactStockDescription(
+                matchKind: matchKind,
+                displayName: acc.displayName,
+                uniqueNames: uniqueNames,
+                formattedStock: formattedStock,
+                dimension: req.dimension,
+                allocatedElsewhereBase: allocatedElsewhereBase
+            )
 
-            if convertibleStockBase + 0.01 < req.baseAmount {
-                let deficit = max(0, req.baseAmount - convertibleStockBase)
+            reserveFromPool(req.baseAmount, ids: convertibleItemIds, stockPool: &stockPool)
+
+            if convertibleRemainingBase + 0.01 < req.baseAmount {
+                let deficit = max(0, req.baseAmount - convertibleRemainingBase)
                 let deficitText = formatDimensionAmount(req.dimension, baseAmount: deficit)
                 let restock = suggestedRestock(for: NormalizedQty(dimension: req.dimension, baseAmount: deficit))
                 return IngredientGapEntry(
@@ -420,7 +478,7 @@ enum RecipeGapAnalyzer {
                 stockSummaryText: stockDesc,
                 matchedItemNames: uniqueNames,
                 isFlexibleMatch: isFlexible,
-                status: isFlexible ? .substitute : .sufficient,
+                status: okStatus,
                 usages: acc.usages,
                 suggestedRestockAmount: nil,
                 suggestedRestockUnit: nil
@@ -459,15 +517,16 @@ enum RecipeGapAnalyzer {
                 stockSummaryText: stockDesc,
                 matchedItemNames: uniqueNames,
                 isFlexibleMatch: isFlexible,
-                status: isFlexible ? .substitute : .sufficient,
+                status: okStatus,
                 usages: acc.usages,
                 suggestedRestockAmount: nil,
                 suggestedRestockUnit: nil
             )
         }
 
-        // Exact stock exists with non-convertible unit (such as "1份" vs "200g" or "3袋" vs "12g")
-        if hasConvertibleExact && convertibleStockBase + 0.01 >= req.baseAmount {
+        // Exact stock exists alongside non-convertible units (e.g. "1份" vs "200g" or "3袋" vs "12g")
+        if hasConvertibleExact && convertibleRemainingBase + 0.01 >= req.baseAmount {
+            reserveFromPool(req.baseAmount, ids: convertibleItemIds, stockPool: &stockPool)
             return IngredientGapEntry(
                 id: acc.key,
                 displayName: acc.displayName,
@@ -478,11 +537,15 @@ enum RecipeGapAnalyzer {
                 stockSummaryText: stockDesc,
                 matchedItemNames: uniqueNames,
                 isFlexibleMatch: isFlexible,
-                status: isFlexible ? .substitute : .sufficient,
+                status: okStatus,
                 usages: acc.usages,
                 suggestedRestockAmount: nil,
                 suggestedRestockUnit: nil
             )
+        }
+
+        if hasConvertibleExact {
+            reserveFromPool(convertibleRemainingBase, ids: convertibleItemIds, stockPool: &stockPool)
         }
 
         return IngredientGapEntry(
@@ -502,41 +565,48 @@ enum RecipeGapAnalyzer {
         )
     }
 
-    private static func findMatchingItems(
-        queryNames: [String],
-        prepared: RecipeMatcher.PreparedInventory,
-        allAvailable: [InventoryItemSnapshot]
-    ) -> (items: [InventoryItemSnapshot], isFlexible: Bool) {
-        guard !allAvailable.isEmpty else { return ([], false) }
+    private static func reserveFromPool(
+        _ needed: Double,
+        ids: [UUID],
+        stockPool: inout [UUID: RemainingStock]
+    ) {
+        var left = needed
+        for id in ids where left > 0 {
+            guard var entry = stockPool[id], entry.remainingBase > 0 else { continue }
+            let take = min(entry.remainingBase, left)
+            entry.remainingBase = max(0, entry.remainingBase - take)
+            stockPool[id] = entry
+            left -= take
+        }
+    }
 
-        var primaryHit: InventoryMatchHit? = nil
-        for query in queryNames {
-            if let hit = RecipeMatcher.bestMatch(for: query, in: prepared) {
-                if let current = primaryHit {
-                    if current.isFlexible && !hit.isFlexible {
-                        primaryHit = hit
-                    }
-                } else {
-                    primaryHit = hit
-                }
-            }
-        }
-        guard let anchor = primaryHit else { return ([], false) }
+    private static func formatExactStockDescription(
+        matchKind: InventoryMatchKind,
+        displayName: String,
+        uniqueNames: [String],
+        formattedStock: String,
+        dimension: QuantityDimension,
+        allocatedElsewhereBase: Double
+    ) -> String {
+        let joinedNames = uniqueNames.prefix(3).joined(separator: "、")
+        let hasSharedAllocation = allocatedElsewhereBase > 0.01
+        let sharedSuffix = hasSharedAllocation
+            ? "（已供他菜 \(formatDimensionAmount(dimension, baseAmount: allocatedElsewhereBase))）"
+            : ""
+        let qtyPrefix = hasSharedAllocation ? "剩 " : ""
 
-        // Gather all active batches sharing the same canonical core as the anchor hit
-        // so multiple packs of the same ingredient sum their quantities accurately.
-        let anchorCore = RecipeMatcher.canonicalCore(anchor.item.name)
-        var collected: [InventoryItemSnapshot] = []
-        var seen = Set<UUID>()
-        for entry in prepared.entries {
-            if entry.core == anchorCore && seen.insert(entry.item.id).inserted {
-                collected.append(entry.item)
+        switch matchKind {
+        case .substitute:
+            let first = uniqueNames.first ?? joinedNames
+            return "可替代「\(first)」\(qtyPrefix)\(formattedStock)\(sharedSuffix)"
+        case .subtype:
+            return "库内 \(joinedNames) \(qtyPrefix)\(formattedStock)\(sharedSuffix)"
+        case .exact:
+            if uniqueNames.count == 1 && uniqueNames[0] == displayName {
+                return "库内 \(qtyPrefix)\(formattedStock)\(sharedSuffix)"
             }
+            return "库内 \(joinedNames) \(qtyPrefix)\(formattedStock)\(sharedSuffix)"
         }
-        if collected.isEmpty {
-            collected = [anchor.item]
-        }
-        return (collected, anchor.isFlexible)
     }
 
     private static func hasOnlyLowNonExactStock(_ items: [InventoryItemSnapshot]) -> Bool {

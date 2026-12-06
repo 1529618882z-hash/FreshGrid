@@ -89,6 +89,19 @@ struct KitchenView: View {
                         }
                     }
 
+                    NavigationLink {
+                        IngredientAliasSettingsView()
+                    } label: {
+                        HStack {
+                            Label("食材匹配词典", systemImage: "link")
+                            Spacer()
+                            Text(container.customAliases.isEmpty ? "内置规则" : "自定义 \(container.customAliases.count) 条")
+                                .font(.footnote)
+                                .monospacedDigit()
+                                .foregroundStyle(container.customAliases.isEmpty ? Color.secondary : Color.appAccent)
+                        }
+                    }
+
                     Button {
                         showGoalSheet = true
                     } label: {
