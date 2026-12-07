@@ -872,6 +872,8 @@ struct FreshGridDomainTests {
         let minceQuery = RecipeMatcher.bestMatch(for: "牛肉馅", in: [tenderloin, mincedBeef])
         #expect(minceQuery?.item.name == "谷饲黄牛肉馅")
         #expect(minceQuery?.matchKind == .subtype)
+        #expect(RecipeMatcher.bestMatch(for: "猪肉馅", in: [mincedBeef]) == nil)
+        #expect(RecipeMatcher.bestMatch(for: "鸡肉", in: [makeSnapshot(name: "鸡腿菇", daysLeft: 5, urgency: .fresh)]) == nil)
 
         let state = RecipeMatcher.ingredientMatchState(
             ingredient: RecipeIngredient(name: "牛肉", amount: 200, unit: "g"),

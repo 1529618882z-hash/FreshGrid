@@ -350,25 +350,25 @@ enum RecipeMatcher {
         "糖": ["白糖", "冰糖", "红糖", "代糖", "黄冰糖", "赤藓糖醇"]
     ]
 
-    /// Broad protein/food family tokens used for cross-form fallback (wholeRaw <-> stewCut / minced)
-    /// and categoryTag fallback matching.
-    private static let familyByGroupIndex: [Int: String] = [
-        0: "beef", 1: "beef", 2: "beef",
-        3: "pork", 4: "pork", 5: "pork",
-        6: "chicken", 7: "chicken", 8: "chicken", 9: "chicken",
-        10: "lamb", 11: "lamb",
-        12: "duck",
-        13: "cookingOil",
-        23: "tomato",
-        29: "fish",
-        30: "shrimp",
-        31: "tofu",
-        33: "mushroom",
-        34: "milk",
-        35: "yogurt",
-        36: "egg",
-        37: "cheese",
-        40: "noodle"
+    /// Ordered broad protein/food family table used for deterministic cross-form fallback
+    /// (wholeRaw <-> stewCut / minced) and categoryTag fallback matching.
+    private static let familyByGroupIndex: [(Int, String)] = [
+        (0, "beef"), (1, "beef"), (2, "beef"),
+        (3, "pork"), (4, "pork"), (5, "pork"),
+        (6, "chicken"), (7, "chicken"), (8, "chicken"), (9, "chicken"),
+        (10, "lamb"), (11, "lamb"),
+        (12, "duck"),
+        (13, "cookingOil"),
+        (23, "tomato"),
+        (29, "fish"),
+        (30, "shrimp"),
+        (31, "tofu"),
+        (33, "mushroom"),
+        (34, "milk"),
+        (35, "yogurt"),
+        (36, "egg"),
+        (37, "cheese"),
+        (40, "noodle")
     ]
 
     private static let nonBeefWords: [String] = [
@@ -627,6 +627,28 @@ enum RecipeMatcher {
             || (iNonFish && queryStripped.contains("鱼") && !qNonFish) {
             return true
         }
+        let qIsEgg = isEggTerm(queryStripped)
+        let iIsEgg = isEggTerm(itemStripped)
+        if (queryForm == .wholeRaw || itemForm == .wholeRaw) && qIsEgg != iIsEgg {
+            return true
+        }
+        let qIsMushroom = queryStripped.contains("菇") || queryStripped.contains("菌") || queryStripped.contains("蘑")
+        let iIsMushroom = itemStripped.contains("菇") || itemStripped.contains("菌") || itemStripped.contains("蘑")
+        if queryForm == .wholeRaw && itemForm == .wholeRaw && qIsMushroom != iIsMushroom {
+            return true
+        }
+        let isRawOrMeatForm: (CulinaryForm) -> Bool = { form in
+            switch form {
+            case .wholeRaw, .stewCut, .boneIn, .minced, .processed: return true
+            default: return false
+            }
+        }
+        if isRawOrMeatForm(queryForm) && isRawOrMeatForm(itemForm),
+           let qSpecies = explicitMeatSpecies(queryStripped, isNonBeef: qNonBeef, isNonFish: qNonFish, isEgg: qIsEgg, isMushroom: qIsMushroom),
+           let iSpecies = explicitMeatSpecies(itemStripped, isNonBeef: iNonBeef, isNonFish: iNonFish, isEgg: iIsEgg, isMushroom: iIsMushroom),
+           qSpecies != iSpecies {
+            return true
+        }
 
         // Strict form isolation: processed, baked/staple, oils, sauces, dry spices never match raw produce/meat
         if queryForm == itemForm {
@@ -641,13 +663,56 @@ enum RecipeMatcher {
         }
     }
 
+    private static func isEggTerm(_ stripped: String) -> Bool {
+        stripped.hasSuffix("蛋")
+            || stripped.contains("鸡蛋")
+            || stripped.contains("鸭蛋")
+            || stripped.contains("鹅蛋")
+            || stripped.contains("鹌鹑蛋")
+    }
+
+    private static func explicitMeatSpecies(
+        _ stripped: String,
+        isNonBeef: Bool,
+        isNonFish: Bool,
+        isEgg: Bool,
+        isMushroom: Bool
+    ) -> String? {
+        if isEgg || isMushroom || stripped.contains("鸡毛菜") || stripped.contains("菜心") {
+            return nil
+        }
+        if stripped.contains("牛") && !isNonBeef { return "beef" }
+        if stripped.contains("猪") { return "pork" }
+        if stripped.contains("鸡") { return "chicken" }
+        if stripped.contains("羊") { return "lamb" }
+        if stripped.contains("鸭") { return "duck" }
+        if stripped.contains("鹅") { return "goose" }
+        if stripped.contains("鱼") && !isNonFish { return "fish" }
+        if stripped.contains("虾") { return "shrimp" }
+        return nil
+    }
+
     private static func flexibleGroupMask(for core: String, stripped: String, form: CulinaryForm) -> GroupBitset {
         var mask = GroupBitset()
         let isNonBeef = nonBeefWords.contains(where: { stripped.contains($0) })
         let isNonFish = nonFinfishWords.contains(where: { stripped.contains($0) })
+        let isExplicitOtherMeat = (stripped.contains("牛") && !isNonBeef)
+            || stripped.contains("鸡")
+            || stripped.contains("羊")
+            || stripped.contains("鸭")
+            || stripped.contains("鹅")
+            || (stripped.contains("鱼") && !isNonFish)
+            || stripped.contains("虾")
+        let isPlantNotChicken = stripped.contains("菇") || stripped.contains("菌") || stripped.contains("菜")
 
         for idx in 0..<min(flexibleGroups.count, 128) {
             if (idx == 0 || idx == 1 || idx == 2) && isNonBeef { continue }
+            if (idx == 3 || idx == 4 || idx == 5) && isExplicitOtherMeat { continue }
+            if (idx == 6 || idx == 7 || idx == 8 || idx == 9) && (isPlantNotChicken || isEggTerm(stripped)) { continue }
+            if idx == 21 && (stripped.contains("红尖椒") || stripped.contains("红线椒")) { continue }
+            if idx == 26 && (stripped.contains("小白菜") || stripped.contains("奶白菜")) { continue }
+            if idx == 31 && (stripped.contains("豆腐干") || stripped.contains("豆干")) { continue }
+            if idx == 40 && (stripped.contains("面包") || stripped.contains("吐司")) { continue }
             if idx == 29 && isNonFish { continue }
             if idx == 13 && form != .cookingOil { continue }
             if idx == 14 && (stripped.contains("老抽") || stripped.contains("红烧酱油")) { continue }
