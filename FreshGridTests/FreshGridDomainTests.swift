@@ -1404,7 +1404,8 @@ struct FreshGridDomainTests {
         )
         let afterComplete = try planRepo.fetchEntries(for: "2026-12-07").filter { $0.slot == .lunch && $0.hasAssignedMeal }
         #expect(afterComplete.count == 3)
-        #expect(afterComplete.allSatisfy(\.isCompleted))
+        let allCompleted = afterComplete.allSatisfy(\.isCompleted)
+        #expect(allCompleted)
 
         // Removing extra rows preserves remaining rows; removing last row leaves 1 clean empty placeholder
         if let eB = try planRepo.fetchEntry(id: outB.entryId!) {
