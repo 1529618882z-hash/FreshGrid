@@ -329,6 +329,7 @@ enum IngredientStockMatchState: Hashable, Sendable {
     case expiringSoon(itemName: String, daysLeft: Int)
     case substitute(itemName: String, daysLeft: Int?)
     case lowStock(itemName: String)
+    case alwaysAvailable
     case missing
 
     var label: String {
@@ -347,6 +348,7 @@ enum IngredientStockMatchState: Hashable, Sendable {
             }
             return "可用 \(name)"
         case .lowStock: return "余量见底"
+        case .alwaysAvailable: return "免计库存"
         case .missing: return "待补买"
         }
     }

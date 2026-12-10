@@ -1426,6 +1426,178 @@ struct FreshGridDomainTests {
         #expect(finalLunch[0].hasAssignedMeal == false)
     }
 
+    @Test func alwaysAvailableWaterBasicsExcludedFromInventoryCalculations() {
+        let excludedNames = [
+            "水", "清水", "热水", "温水", "冷水", "凉水", "冰水", "开水", "沸水", "滚水",
+            "白开水", "凉白开", "自来水", "饮用水", "纯净水", "冰块", "碎冰",
+            "热水（刚烧开）", "清水(没过食材)", "80℃热水", "60度温水", "刚烧开的开水",
+            "适量清水", "热水适量", "没过食材的热水", "煮面用水", "焯水用水",
+            "热水或温水", "hot water"
+        ]
+        for name in excludedNames {
+            #expect(RecipeMatcher.isAlwaysAvailableBasic(name) == true)
+        }
+
+        let trackedNames = [
+            "矿泉水", "苏打水", "气泡水", "椰子水", "花椒水", "葱姜水", "水淀粉",
+            "盐水", "卤水豆腐", "冰糖", "冰鲜牛肉", "水果黄瓜", "水饺", "水牛奶",
+            "清水笋", "开水白菜", "高汤或热水"
+        ]
+        for name in trackedNames {
+            #expect(RecipeMatcher.isAlwaysAvailableBasic(name) == false)
+        }
+
+        #expect(RecipeMatcher.hasAlwaysAvailableFallback("高汤或热水") == true)
+        #expect(RecipeMatcher.hasAlwaysAvailableFallback("高汤") == false)
+
+        let beef = makeSnapshot(name: "牛肉", daysLeft: 4, urgency: .fresh)
+        let broth = makeSnapshot(name: "高汤", daysLeft: 5, urgency: .fresh)
+        let purifiedWaterInFridge = InventoryItemSnapshot(
+            id: UUID(), name: "纯净水", brand: nil, itemKind: .fresh, categoryTag: "other",
+            zoneName: "冷藏区", zoneType: .chilled, measureMode: .exact, quantity: 500, unit: .milliliter,
+            fuzzyLevel: .full, remainingPercent: 100, isOpened: false, expiryAt: nil,
+            daysRemaining: 30, urgency: .fresh, nutrition: .zero, nutritionBasis: .per100ml
+        )
+
+        let soupRecipe = RecipeSnapshot(
+            id: UUID(),
+            title: "快手牛肉汤面",
+            summary: "",
+            source: .importedText,
+            baseServings: 1,
+            prepMinutes: 15,
+            flavorTags: ["咸鲜"],
+            goalTags: ["均衡"],
+            includesInstantFood: false,
+            requiredCookwareCodes: ["soup_pot"],
+            ingredients: [
+                RecipeIngredient(name: "牛肉", amount: 150, unit: "g"),
+                RecipeIngredient(name: "热水", amount: 500, unit: "ml", isPantrySeasoning: false),
+                RecipeIngredient(name: "冰水（过凉用）", amount: 200, unit: "ml", isPantrySeasoning: true),
+                RecipeIngredient(name: "纯净水", amount: 200, unit: "ml", isPantrySeasoning: false),
+                RecipeIngredient(name: "80℃温水", amount: 100, unit: "ml", isPantrySeasoning: false),
+                RecipeIngredient(name: "高汤或热水", amount: 300, unit: "ml", isPantrySeasoning: false)
+            ],
+            steps: [],
+            perServingNutrition: .zero,
+            isFavorite: false,
+            cookedCount: 0,
+            matchReason: nil
+        )
+
+        // Evaluation ignores 热水/冰水/纯净水/80℃温水 and treats fallback 高汤或热水 as non-missing when 高汤 is absent
+        let evalWithoutBroth = RecipeMatcher.evaluate(recipe: soupRecipe, availableItems: [beef])
+        #expect(evalWithoutBroth.mainMatchRatio == 1.0)
+        #expect(evalWithoutBroth.missingNames.isEmpty)
+        #expect(evalWithoutBroth.matchedNames == ["牛肉"])
+
+        // When 高汤 is in stock, 高汤或热水 still matches 高汤
+        let evalWithBroth = RecipeMatcher.evaluate(recipe: soupRecipe, availableItems: [beef, broth])
+        #expect(evalWithBroth.mainMatchRatio == 1.0)
+        #expect(evalWithBroth.missingNames.isEmpty)
+        #expect(evalWithBroth.matchedNames.contains("高汤或热水"))
+
+        // Ingredient detail badges show alwaysAvailable instead of missing
+        let hotWaterState = RecipeMatcher.ingredientMatchState(
+            ingredient: RecipeIngredient(name: "热水", amount: 500, unit: "ml"),
+            inventory: []
+        )
+        #expect(hotWaterState == .alwaysAvailable)
+        #expect(hotWaterState.label == "免计库存")
+
+        let fallbackMissingState = RecipeMatcher.ingredientMatchState(
+            ingredient: RecipeIngredient(name: "高汤或热水", amount: 300, unit: "ml"),
+            inventory: []
+        )
+        #expect(fallbackMissingState == .alwaysAvailable)
+
+        let fallbackMatchedState = RecipeMatcher.ingredientMatchState(
+            ingredient: RecipeIngredient(name: "高汤或热水", amount: 300, unit: "ml"),
+            inventory: [broth]
+        )
+        #expect(fallbackMatchedState == .abundant(itemName: "高汤"))
+
+        let mineralWaterState = RecipeMatcher.ingredientMatchState(
+            ingredient: RecipeIngredient(name: "矿泉水", amount: 300, unit: "ml"),
+            inventory: []
+        )
+        #expect(mineralWaterState == .missing)
+
+        // Gap analyzer and shopping list omit always-available basics even when seasonings are included
+        let gapRecipe = RecipeSnapshot(
+            id: UUID(),
+            title: "气泡牛肉冷面",
+            summary: "",
+            source: .importedText,
+            baseServings: 1,
+            prepMinutes: 15,
+            flavorTags: ["酸辣"],
+            goalTags: ["均衡"],
+            includesInstantFood: false,
+            requiredCookwareCodes: ["soup_pot"],
+            ingredients: [
+                RecipeIngredient(name: "面条", amount: 100, unit: "g"),
+                RecipeIngredient(name: "矿泉水", amount: 250, unit: "ml"),
+                RecipeIngredient(name: "热水", amount: 500, unit: "ml", isPantrySeasoning: false),
+                RecipeIngredient(name: "冰水", amount: 200, unit: "ml", isPantrySeasoning: true),
+                RecipeIngredient(name: "高汤或热水", amount: 200, unit: "ml", isPantrySeasoning: false)
+            ],
+            steps: [],
+            perServingNutrition: .zero,
+            isFavorite: false,
+            cookedCount: 0,
+            matchReason: nil
+        )
+        let gapReport = RecipeGapAnalyzer.analyze(
+            selections: [RecipeSelectionItem(recipe: gapRecipe, servings: 1)],
+            inventory: []
+        )
+        let entryNames = gapReport.entries.map(\.displayName)
+        #expect(entryNames.contains("面条"))
+        #expect(entryNames.contains("矿泉水"))
+        #expect(!entryNames.contains("热水"))
+        #expect(!entryNames.contains("冰水"))
+        #expect(!entryNames.contains("高汤或热水"))
+        #expect(gapReport.missingMainCount == 2)
+        #expect(gapReport.missingSeasoningCount == 0)
+
+        let shopping = RecipeGapAnalyzer.formatShoppingList(
+            report: gapReport,
+            includeSeasonings: true,
+            includeOptional: true
+        )
+        #expect(shopping.contains("面条"))
+        #expect(shopping.contains("矿泉水"))
+        #expect(!shopping.contains("热水"))
+        #expect(!shopping.contains("冰水"))
+
+        // Deduction candidates never deduct always-available water even if an item with that name exists
+        let candidates = RecipeMatcher.buildDeductionCandidates(
+            recipe: soupRecipe,
+            servings: 1.0,
+            inventory: [beef, purifiedWaterInFridge]
+        )
+        #expect(candidates.count == 1)
+        #expect(candidates[0].itemName == "牛肉")
+
+        let silentPlan = RecipeMatcher.buildSilentDeductionPlan(
+            recipe: soupRecipe,
+            servings: 1.0,
+            inventory: [beef, purifiedWaterInFridge]
+        )
+        #expect(silentPlan.autoCandidates.count == 1)
+        #expect(silentPlan.autoCandidates[0].itemName == "牛肉")
+        #expect(silentPlan.skippedManualCount == 0)
+
+        #expect(LocalRecipeTextParser.estimateIngredientKcal(
+            name: "热水",
+            amount: 500,
+            unit: "ml",
+            isSeasoning: false,
+            rules: []
+        ) == 0)
+    }
+
     // MARK: - Helpers
 
     private func makeSnapshot(name: String, daysLeft: Int, urgency: ExpiryUrgency) -> InventoryItemSnapshot {

@@ -400,6 +400,107 @@ enum RecipeMatcher {
 
     private static let protectedTerms: Set<String> = Set(flexibleGroups.flatMap { $0 })
 
+    /// Always-available household basics (tap/boiled/hot/cold/ice water, ice cubes)
+    /// excluded from fridge inventory matching, gap reports, and stock deductions.
+    private static let alwaysAvailableBasicTerms: Set<String> = [
+        "水", "清水", "热水", "温水", "冷水", "凉水", "冰水", "开水", "沸水", "滚水",
+        "白水", "白开水", "凉白开", "温开水", "热开水", "冷开水", "凉开水",
+        "温热水", "温热开水", "滚开水", "滚烫开水", "滚烫热水", "烫水",
+        "常温水", "室温水", "自来水", "饮用水", "纯净水", "纯水", "净水", "直饮水", "过滤水", "食用水",
+        "热清水", "温清水", "冷清水", "凉清水", "冰凉水", "冰镇水",
+        "煮面水", "煮面的水", "底水", "水量", "加水量",
+        "冰", "冰块", "碎冰", "食用冰", "食用冰块", "冰水混合物",
+        "water", "hotwater", "warmwater", "coldwater", "coolwater", "boilingwater", "boiledwater",
+        "icewater", "icedwater", "tapwater", "drinkingwater", "filteredwater", "purifiedwater",
+        "plainwater", "roomtemperaturewater", "lukewarmwater",
+        "ice", "icecube", "icecubes", "crushedice"
+    ]
+
+    private static let alwaysAvailableLeadingModifiers: [String] = [
+        "刚烧开的", "刚烧开", "烧开的", "烧开", "煮沸的", "煮沸", "沸腾的", "沸腾",
+        "滚烫的", "滚烫", "微温的", "微温", "温热的", "温热", "常温的", "常温",
+        "室温的", "室温", "凉透的", "晾凉的", "放凉的", "干净的", "干净",
+        "适量", "足量", "少量", "少许", "大量", "多量", "一点点", "一点", "加"
+    ]
+
+    private static let alwaysAvailableTrailingModifiers: [String] = [
+        "适量", "少许", "若干", "足量"
+    ]
+
+    private static let plainWaterSuffixTargets: [String] = [
+        "白开水", "凉白开", "温开水", "热开水", "冷开水", "凉开水",
+        "纯净水", "饮用水", "自来水", "清水", "热水", "温水", "冷水",
+        "凉水", "冰水", "开水", "沸水", "滚水", "水"
+    ]
+
+    static func isAlwaysAvailableBasic(_ rawName: String) -> Bool {
+        let alts = expandAlternatives(rawName)
+            .map { normalizeStripped($0) }
+            .filter { !$0.isEmpty }
+        guard !alts.isEmpty else { return false }
+        return alts.allSatisfy { isSingleAlwaysAvailableBasic($0) }
+    }
+
+    static func hasAlwaysAvailableFallback(_ rawName: String) -> Bool {
+        let alts = expandAlternatives(rawName)
+            .map { normalizeStripped($0) }
+            .filter { !$0.isEmpty }
+        guard !alts.isEmpty else { return false }
+        return alts.contains { isSingleAlwaysAvailableBasic($0) }
+    }
+
+    private static func isSingleAlwaysAvailableBasic(_ stripped: String) -> Bool {
+        var s = stripped
+        guard !s.isEmpty else { return false }
+        if alwaysAvailableBasicTerms.contains(s) { return true }
+
+        var trimmedTail = true
+        while trimmedTail {
+            trimmedTail = false
+            for suffix in alwaysAvailableTrailingModifiers where s.hasSuffix(suffix) && s.count > suffix.count {
+                s = String(s.dropLast(suffix.count))
+                trimmedTail = true
+                break
+            }
+        }
+        if alwaysAvailableBasicTerms.contains(s) { return true }
+
+        s = s.replacingOccurrences(
+            of: #"^(?:约|大约|大概)?[0-9]+(?:\.[0-9]+)?(?:[-—–~～至到][0-9]+(?:\.[0-9]+)?)?(?:℃|°c|度)(?:左右)?(?:的)?"#,
+            with: "",
+            options: [.regularExpression, .caseInsensitive]
+        )
+        if alwaysAvailableBasicTerms.contains(s) { return true }
+
+        var trimmedHead = true
+        while trimmedHead {
+            trimmedHead = false
+            for prefix in alwaysAvailableLeadingModifiers where s.hasPrefix(prefix) && s.count > prefix.count {
+                s = String(s.dropFirst(prefix.count))
+                trimmedHead = true
+                break
+            }
+        }
+        if alwaysAvailableBasicTerms.contains(s) { return true }
+
+        if s.hasPrefix("的"), s.count > 1 {
+            let afterDe = String(s.dropFirst())
+            if alwaysAvailableBasicTerms.contains(afterDe) { return true }
+        }
+
+        if s.hasSuffix("用水") && s.count >= 3 {
+            return true
+        }
+
+        if s.hasPrefix("没过") {
+            if plainWaterSuffixTargets.contains(where: { s.hasSuffix("的" + $0) || s.hasSuffix($0) }) {
+                return true
+            }
+        }
+
+        return false
+    }
+
     /// Precomputed normalized inventory entry to avoid repeated string normalization across recipe lists.
     struct PreparedInventoryItem: Sendable {
         let item: InventoryItemSnapshot
@@ -854,6 +955,7 @@ enum RecipeMatcher {
         let preparedAlts: [PreparedQueryAlt] = alternatives.compactMap { alt in
             let raw = normalizeLiteral(alt)
             let stripped = normalizeStripped(alt)
+            guard !stripped.isEmpty, !isSingleAlwaysAvailableBasic(stripped) else { return nil }
             let core = canonicalCore(alt)
             guard !core.isEmpty else { return nil }
             let form = detectCulinaryForm(stripped)
@@ -1121,15 +1223,19 @@ enum RecipeMatcher {
         prepared: PreparedInventory,
         missingCookware: [String] = []
     ) -> RecipeMatchResult {
-        let requiredMains = recipe.ingredients.filter { !$0.isPantrySeasoning && !$0.isOptional }
+        let candidateMains = recipe.ingredients.filter {
+            !$0.isPantrySeasoning && !$0.isOptional && !isAlwaysAvailableBasic($0.name)
+        }
+        var countedMainsCount = 0
         var matched: [String] = []
         var expiringMatched: [String] = []
         var missing: [String] = []
         var weightedMatched = 0.0
         var urgencyBoost = 0.0
 
-        for ingredient in requiredMains {
+        for ingredient in candidateMains {
             if let hit = bestMatch(for: ingredient.name, in: prepared) {
+                countedMainsCount += 1
                 matched.append(ingredient.name)
                 switch hit.matchKind {
                 case .exact: weightedMatched += 1.0
@@ -1143,13 +1249,16 @@ enum RecipeMatcher {
                     expiringMatched.append(hit.item.name)
                     urgencyBoost += 0.35
                 }
+            } else if hasAlwaysAvailableFallback(ingredient.name) {
+                continue
             } else {
+                countedMainsCount += 1
                 missing.append(ingredient.name)
             }
         }
 
-        let ratio: Double = requiredMains.isEmpty ? 1.0 : Double(matched.count) / Double(requiredMains.count)
-        let weightedRatio: Double = requiredMains.isEmpty ? 1.0 : weightedMatched / Double(requiredMains.count)
+        let ratio: Double = countedMainsCount == 0 ? 1.0 : Double(matched.count) / Double(countedMainsCount)
+        let weightedRatio: Double = countedMainsCount == 0 ? 1.0 : weightedMatched / Double(countedMainsCount)
         let score = 0.7 * weightedRatio + 0.3 * min(1.0, urgencyBoost)
 
         let reason: String
@@ -1159,7 +1268,7 @@ enum RecipeMatcher {
             let unique = Array(Set(expiringMatched)).prefix(2).joined(separator: "、")
             reason = "优先消耗临期 \(unique)，主料匹配 \(Int((ratio * 100).rounded()))%"
         } else if !matched.isEmpty {
-            reason = "主料命中 \(matched.count)/\(requiredMains.count) 项，耗时 \(recipe.prepMinutes) 分钟"
+            reason = "主料命中 \(matched.count)/\(countedMainsCount) 项，耗时 \(recipe.prepMinutes) 分钟"
         } else {
             reason = "耗时 \(recipe.prepMinutes) 分钟"
         }
@@ -1180,9 +1289,12 @@ enum RecipeMatcher {
         ingredient: RecipeIngredient,
         inventory: [InventoryItemSnapshot]
     ) -> IngredientStockMatchState {
+        if isAlwaysAvailableBasic(ingredient.name) {
+            return .alwaysAvailable
+        }
         let available = inventory.filter(\.isAvailableForCooking)
         guard let hit = bestMatch(for: ingredient.name, in: available) else {
-            return .missing
+            return hasAlwaysAvailableFallback(ingredient.name) ? .alwaysAvailable : .missing
         }
         let item = hit.item
         if hit.matchKind == .substitute {
@@ -1234,6 +1346,7 @@ enum RecipeMatcher {
         var results: [DeductionCandidate] = []
 
         for ingredient in recipe.ingredients {
+            if isAlwaysAvailableBasic(ingredient.name) { continue }
             let group = allMatchingItems(for: [ingredient.name], in: prepared)
             guard !group.items.isEmpty else { continue }
 

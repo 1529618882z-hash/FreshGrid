@@ -409,6 +409,7 @@ struct RecipeDetailView: View {
         case .substitute(_, let days):
             color = (days != nil && days! <= 3) ? .statusSoon : .appAccent
         case .lowStock: color = .statusSoon
+        case .alwaysAvailable: color = .secondary
         case .missing: color = .secondary
         }
         return Text(state.label)
@@ -418,7 +419,7 @@ struct RecipeDetailView: View {
             .foregroundStyle(color)
             .padding(.horizontal, 7)
             .padding(.vertical, 3)
-            .background(color.opacity(0.14), in: Capsule())
+            .background(color.opacity(state == .alwaysAvailable ? 0.08 : 0.14), in: Capsule())
     }
 
     private func metaTag(_ text: String, icon: String?) -> some View {

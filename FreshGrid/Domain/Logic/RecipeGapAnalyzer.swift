@@ -142,6 +142,7 @@ enum RecipeGapAnalyzer {
             for ing in recipe.ingredients {
                 let trimmedName = ing.name.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !trimmedName.isEmpty else { continue }
+                if RecipeMatcher.isAlwaysAvailableBasic(trimmedName) { continue }
 
                 let primaryAlt = RecipeMatcher.expandAlternatives(trimmedName).first ?? trimmedName
                 let core = RecipeMatcher.canonicalCore(primaryAlt)
@@ -213,8 +214,12 @@ enum RecipeGapAnalyzer {
             return lhs.index < rhs.index
         }
 
-        let entries: [IngredientGapEntry] = allocationOrder.map { item in
-            buildEntry(from: item.acc, matchGroup: item.matchGroup, stockPool: &stockPool)
+        let entries: [IngredientGapEntry] = allocationOrder.compactMap { item in
+            if item.matchGroup.items.isEmpty
+                && item.acc.rawQueryNames.allSatisfy(RecipeMatcher.hasAlwaysAvailableFallback) {
+                return nil
+            }
+            return buildEntry(from: item.acc, matchGroup: item.matchGroup, stockPool: &stockPool)
         }
 
         let sorted = entries.sorted { lhs, rhs in

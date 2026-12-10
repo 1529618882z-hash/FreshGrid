@@ -455,6 +455,9 @@ enum LocalRecipeTextParser {
     ) -> NutritionSnapshot {
         var total = NutritionSnapshot.zero
         for ing in ingredients {
+            if RecipeMatcher.isAlwaysAvailableBasic(ing.name) {
+                continue
+            }
             if let rule = matchRuleFlexible(for: ing.name, rules: rules),
                let kcal100 = rule.defaultKcalPer100g {
                 let grams = estimateGrams(amount: ing.amount, unit: ing.unit, rule: rule, isSeasoning: ing.isPantrySeasoning)
@@ -485,6 +488,9 @@ enum LocalRecipeTextParser {
         isSeasoning: Bool,
         rules: [ShelfLifeRule]
     ) -> Double {
+        if RecipeMatcher.isAlwaysAvailableBasic(name) {
+            return 0
+        }
         guard let rule = matchRuleFlexible(for: name, rules: rules),
               let kcal100 = rule.defaultKcalPer100g else {
             return 0

@@ -85,7 +85,10 @@ struct RecipeEditorSheet: View {
     private var missingKcalCount: Int {
         ingredients.filter {
             let n = $0.name.trimmingCharacters(in: .whitespacesAndNewlines)
-            return !n.isEmpty && $0.estimatedKcal <= 0 && !["盐", "食盐", "水", "清水", "小苏打", "冰水", "开水"].contains(n)
+            return !n.isEmpty
+                && $0.estimatedKcal <= 0
+                && !RecipeMatcher.isAlwaysAvailableBasic(n)
+                && !["盐", "食盐", "小苏打"].contains(n)
         }.count
     }
 
