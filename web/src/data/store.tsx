@@ -1887,8 +1887,10 @@ export function FreshGridProvider({ children }: { children: React.ReactNode }) {
   }, [deviceId, persistOutbox, refreshServiceConfigs]);
 
   const cleanupWebSeedRecipes = useCallback((): number => {
-    const targets = dataRef.current.recipes.filter((r) =>
-      r.id.toUpperCase().startsWith("00000000-0000-4000-8200-"),
+    const targets = dataRef.current.recipes.filter(
+      (r) =>
+        r.sourceRaw === "seed" ||
+        r.id.toUpperCase().startsWith("00000000-0000-4000-8200-"),
     );
     if (targets.length === 0) return 0;
     const now = Date.now();

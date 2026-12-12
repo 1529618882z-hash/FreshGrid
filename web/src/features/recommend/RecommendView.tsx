@@ -117,7 +117,12 @@ export function RecommendView() {
   }, [data.recipes, selectedFolder, quickFilter, decisionFilter, ownedCookware, prepared]);
 
   const webSeedCount = useMemo(
-    () => data.recipes.filter((r) => r.id.toUpperCase().startsWith("00000000-0000-4000-8200-")).length,
+    () =>
+      data.recipes.filter(
+        (r) =>
+          r.sourceRaw === "seed" ||
+          r.id.toUpperCase().startsWith("00000000-0000-4000-8200-"),
+      ).length,
     [data.recipes],
   );
 
@@ -325,14 +330,14 @@ export function RecommendView() {
           className="flex flex-wrap items-center justify-between gap-2 rounded-[16px] px-4 py-2.5 text-[12px]"
           style={{ backgroundColor: "var(--status-soon-soft)", color: "var(--status-soon)" }}
         >
-          <span>检测到 {webSeedCount} 道电脑端默认生成的内置食谱，可一键清除并同步删除手机端多余条目。</span>
+          <span>当前共有 {webSeedCount} 道系统内置精选食谱，点击可一键批量删除并同步到手机端，仅保留自建与导入菜谱。</span>
           <button
             type="button"
             onClick={() => cleanupWebSeedRecipes()}
             className="rounded-full px-3 py-1 text-[12px] font-bold text-white cursor-pointer"
             style={{ backgroundColor: "var(--status-urgent)" }}
           >
-            清理 {webSeedCount} 道默认内置食谱
+            一键清理 {webSeedCount} 道内置食谱
           </button>
         </div>
       )}

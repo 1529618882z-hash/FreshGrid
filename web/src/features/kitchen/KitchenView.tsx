@@ -96,7 +96,11 @@ export function KitchenView() {
 
   const webSeedRecipeCount = useMemo(
     () =>
-      data.recipes.filter((r) => r.id.toUpperCase().startsWith("00000000-0000-4000-8200-")).length,
+      data.recipes.filter(
+        (r) =>
+          r.sourceRaw === "seed" ||
+          r.id.toUpperCase().startsWith("00000000-0000-4000-8200-"),
+      ).length,
     [data.recipes],
   );
 
@@ -335,12 +339,12 @@ export function KitchenView() {
             className="flex flex-wrap items-center justify-between gap-2 rounded-[14px] px-3.5 py-2.5 text-[12px]"
             style={{ backgroundColor: "var(--status-soon-soft)", color: "var(--status-soon)" }}
           >
-            <span>检测到 {webSeedRecipeCount} 道网页端默认生成的内置食谱，可一键清除并同步到手机端，保留你的自建菜谱。</span>
+            <span>当前菜谱库共有 {webSeedRecipeCount} 道系统内置精选食谱，点击可一键删除并同步到手机端，你的自建与导入菜谱不受影响。</span>
             <button
               type="button"
               onClick={() => {
                 const removed = cleanupWebSeedRecipes();
-                setCleanupNotice(`已移除 ${removed} 道电脑端默认内置食谱，正在自动同步至手机端。`);
+                setCleanupNotice(`已移除 ${removed} 道内置精选食谱，正在自动同步至手机端。`);
               }}
               className="rounded-full px-3 py-1 text-[12px] font-bold text-white cursor-pointer"
               style={{ backgroundColor: "var(--status-urgent)" }}
