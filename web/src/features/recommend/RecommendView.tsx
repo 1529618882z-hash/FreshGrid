@@ -22,7 +22,7 @@ import { useFreshGrid } from "../../data/store";
 import { evaluateRecipe, prepareInventory, RecipeMatchResult } from "../../domain/recipeMatcher";
 import { RecipeRecord } from "../../domain/types";
 import { MissingIngredientsSheet } from "./MissingIngredientsSheet";
-import { QuickDecisionSheet } from "./QuickDecisionSheet";
+import { LocalDecisionFilter, QuickDecisionSheet } from "./QuickDecisionSheet";
 import { RecipeDetailView } from "./RecipeDetailView";
 import { RecipeEditorSheet } from "./RecipeEditorSheet";
 import { RecipeImportSheet } from "./RecipeImportSheet";
@@ -37,12 +37,14 @@ export function RecommendView() {
     updateRecipeLibraryTitle,
     addRecipeFolder,
     deleteRecipeFolder,
+    cleanupWebSeedRecipes,
   } = useFreshGrid();
 
   const [selectedRecipeId, setSelectedRecipeId] = useState<string | null>(null);
   const [selectedFolder, setSelectedFolder] = useState<string>("__ALL__");
   const [foldersExpanded, setFoldersExpanded] = useState(true);
   const [quickFilter, setQuickFilter] = useState<QuickFilter>("all");
+  const [decisionFilter, setDecisionFilter] = useState<LocalDecisionFilter | null>(null);
   const [aiGenerated, setAiGenerated] = useState<RecipeRecord[]>([]);
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState("");
@@ -84,6 +86,16 @@ export function RecommendView() {
       if (quickFilter === "quick15" && r.prepMinutes > 15) return false;
       if (quickFilter === "highProtein" && r.perServingProteinG < 24) return false;
       if (quickFilter === "ai" && r.sourceRaw !== "aiGenerated") return false;
+      if (decisionFilter) {
+        if (decisionFilter.flavor !== "不限" && !r.flavorTags.includes(decisionFilter.flavor)) return false;
+        if (decisionFilter.goal) {
+          const goalName = decisionFilter.goal === "fatLoss" ? "减脂" : decisionFilter.goal === "indulgent" ? "放纵" : "均衡";
+          if (!r.goalTags.includes(goalName)) return false;
+        }
+        if (r.prepMinutes > decisionFilter.maxPrepMinutes) return false;
+        if (decisionFilter.restrictToOwnedCookware && r.requiredCookwareCodes.some((c) => !ownedCookware.has(c))) return false;
+        if (decisionFilter.pinnedCookwareCode && !r.requiredCookwareCodes.includes(decisionFilter.pinnedCookwareCode)) return false;
+      }
       return true;
     });
 
@@ -93,13 +105,21 @@ export function RecommendView() {
         return evaluateRecipe(recipe, prepared, missingCw);
       })
       .sort((a, b) => {
+        if (decisionFilter?.strategy === "highMatch") {
+          if (Math.abs(b.mainMatchRatio - a.mainMatchRatio) > 0.01) return b.mainMatchRatio - a.mainMatchRatio;
+        }
         if (b.expiringMatchedNames.length !== a.expiringMatchedNames.length) {
           return b.expiringMatchedNames.length - a.expiringMatchedNames.length;
         }
         if (Math.abs(b.score - a.score) > 0.02) return b.score - a.score;
         return b.recipe.updatedAtMs - a.recipe.updatedAtMs;
       });
-  }, [data.recipes, selectedFolder, quickFilter, ownedCookware, prepared]);
+  }, [data.recipes, selectedFolder, quickFilter, decisionFilter, ownedCookware, prepared]);
+
+  const webSeedCount = useMemo(
+    () => data.recipes.filter((r) => r.id.toUpperCase().startsWith("00000000-0000-4000-8200-")).length,
+    [data.recipes],
+  );
 
   if (selectedRecipe) {
     return (
@@ -289,7 +309,33 @@ export function RecommendView() {
             onClick={() => setQuickFilter(id)}
           />
         ))}
+        {decisionFilter && (
+          <button
+            type="button"
+            onClick={() => setDecisionFilter(null)}
+            className="fg-btn-soft shrink-0 px-3 py-1.5 text-[12px] font-semibold cursor-pointer"
+          >
+            清除多维筛选
+          </button>
+        )}
       </div>
+
+      {webSeedCount > 0 && (
+        <div
+          className="flex flex-wrap items-center justify-between gap-2 rounded-[16px] px-4 py-2.5 text-[12px]"
+          style={{ backgroundColor: "var(--status-soon-soft)", color: "var(--status-soon)" }}
+        >
+          <span>检测到 {webSeedCount} 道电脑端默认生成的内置食谱，可一键清除并同步删除手机端多余条目。</span>
+          <button
+            type="button"
+            onClick={() => cleanupWebSeedRecipes()}
+            className="rounded-full px-3 py-1 text-[12px] font-bold text-white cursor-pointer"
+            style={{ backgroundColor: "var(--status-urgent)" }}
+          >
+            清理 {webSeedCount} 道默认内置食谱
+          </button>
+        </div>
+      )}
 
       {/* Fresh AI Recommendations Shelf */}
       {aiGenerated.length > 0 && (
@@ -442,6 +488,7 @@ export function RecommendView() {
         open={decisionOpen}
         onClose={() => setDecisionOpen(false)}
         onGenerated={(list) => setAiGenerated(list)}
+        onApplyLocalFilter={(f) => setDecisionFilter(f)}
       />
 
       <ModalSheet

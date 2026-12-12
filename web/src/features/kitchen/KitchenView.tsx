@@ -62,10 +62,13 @@ export function KitchenView() {
     lastServerSeq,
     syncError,
     syncNow,
+    forceRefreshFromCloud,
     logout,
     aiConfig,
     barcodeConfig,
     refreshServiceConfigs,
+    aiSettingsRequestNonce,
+    cleanupWebSeedRecipes,
     colorScheme,
     setColorScheme,
     updateThemeColor,
@@ -83,6 +86,19 @@ export function KitchenView() {
 
   const [sheet, setSheet] = useState<KitchenSheet>(null);
   const [copiedOrigin, setCopiedOrigin] = useState(false);
+  const [cleanupNotice, setCleanupNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (aiSettingsRequestNonce > 0) {
+      setSheet("ai");
+    }
+  }, [aiSettingsRequestNonce]);
+
+  const webSeedRecipeCount = useMemo(
+    () =>
+      data.recipes.filter((r) => r.id.toUpperCase().startsWith("00000000-0000-4000-8200-")).length,
+    [data.recipes],
+  );
 
   // Cookware form
   const [newCwName, setNewCwName] = useState("");
@@ -148,7 +164,7 @@ export function KitchenView() {
     [data.consumables],
   );
 
-  const saveAIConfig = async () => {
+  const saveAIConfig = async (thenTest = false) => {
     setAiSaving(true);
     setAiStatus(null);
     try {
@@ -156,12 +172,25 @@ export function KitchenView() {
         baseURL: aiBaseURL.trim(),
         apiKey: aiApiKey.trim() || undefined,
         textModel: aiTextModel.trim(),
-        visionModel: aiVisionModel.trim(),
+        visionModel: aiReuseModel ? aiTextModel.trim() : aiVisionModel.trim(),
         reuseTextModelForVision: aiReuseModel,
       });
       await refreshServiceConfigs();
       setAiApiKey("");
-      setAiStatus("已加密保存至 Cloudflare 云端，Web 与 iOS 立即共享");
+      if (thenTest) {
+        setAiSaving(false);
+        setAiTesting(true);
+        try {
+          const res = await apiClient.testAIConnection();
+          setAiStatus(`保存并连通成功：模型 ${res.model} · 延迟 ${res.latencyMs}ms`);
+        } catch (err) {
+          setAiStatus(`配置已保存，但连通测试失败：${err instanceof Error ? err.message : "请检查接口与密钥"}`);
+        } finally {
+          setAiTesting(false);
+        }
+        return;
+      }
+      setAiStatus("已加密保存至 Cloudflare 云端，电脑端 AI 功能现已全部解锁");
     } catch (err) {
       setAiStatus(err instanceof Error ? err.message : "保存失败");
     } finally {
@@ -169,17 +198,29 @@ export function KitchenView() {
     }
   };
 
-  const testAI = async () => {
-    setAiTesting(true);
+  const clearAIKey = async () => {
+    setAiSaving(true);
     setAiStatus(null);
     try {
-      const res = await apiClient.testAIConnection();
-      setAiStatus(`连通成功：模型 ${res.model} · 延迟 ${res.latencyMs}ms`);
+      await apiClient.saveAIConfig({
+        baseURL: aiBaseURL.trim(),
+        textModel: aiTextModel.trim(),
+        visionModel: aiVisionModel.trim(),
+        reuseTextModelForVision: aiReuseModel,
+        clearApiKey: true,
+      });
+      await refreshServiceConfigs();
+      setAiApiKey("");
+      setAiStatus("已清除云端保存的 API Key");
     } catch (err) {
-      setAiStatus(err instanceof Error ? err.message : "连通测试失败");
+      setAiStatus(err instanceof Error ? err.message : "清除失败");
     } finally {
-      setAiTesting(false);
+      setAiSaving(false);
     }
+  };
+
+  const testAI = async () => {
+    await saveAIConfig(true);
   };
 
   const saveBarcodeConfig = async () => {
@@ -265,7 +306,7 @@ export function KitchenView() {
               </div>
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <SyncStatusBadge
               state={syncState}
               pendingCount={pendingOutboxCount}
@@ -279,8 +320,44 @@ export function KitchenView() {
               <RefreshCw size={13} />
               <span>立即同步</span>
             </button>
+            <button
+              type="button"
+              onClick={() => void forceRefreshFromCloud()}
+              className="fg-btn-surface inline-flex items-center gap-1.5 px-3 py-1.5 text-[12px] font-semibold cursor-pointer"
+            >
+              <span>全量刷新</span>
+            </button>
           </div>
         </div>
+
+        {webSeedRecipeCount > 0 && (
+          <div
+            className="flex flex-wrap items-center justify-between gap-2 rounded-[14px] px-3.5 py-2.5 text-[12px]"
+            style={{ backgroundColor: "var(--status-soon-soft)", color: "var(--status-soon)" }}
+          >
+            <span>检测到 {webSeedRecipeCount} 道网页端默认生成的内置食谱，可一键清除并同步到手机端，保留你的自建菜谱。</span>
+            <button
+              type="button"
+              onClick={() => {
+                const removed = cleanupWebSeedRecipes();
+                setCleanupNotice(`已移除 ${removed} 道电脑端默认内置食谱，正在自动同步至手机端。`);
+              }}
+              className="rounded-full px-3 py-1 text-[12px] font-bold text-white cursor-pointer"
+              style={{ backgroundColor: "var(--status-urgent)" }}
+            >
+              一键清理 {webSeedRecipeCount} 道内置食谱
+            </button>
+          </div>
+        )}
+
+        {cleanupNotice && (
+          <div
+            className="rounded-[12px] px-3 py-2 text-[12px] font-medium"
+            style={{ backgroundColor: "var(--app-accent-soft)", color: "var(--app-accent)" }}
+          >
+            {cleanupNotice}
+          </div>
+        )}
 
         {syncError && (
           <div
@@ -696,27 +773,42 @@ export function KitchenView() {
         open={sheet === "ai"}
         onClose={() => setSheet(null)}
         title="云端 AI 服务配置"
-        subtitle="密钥使用 AES-256-GCM 加密存储在 Cloudflare D1，浏览器不接触明文"
+        subtitle="与手机端 AI 模型配置一致，密钥使用 AES-256-GCM 加密保存在你的 Cloudflare D1 中"
         footer={
-          <div className="flex items-center justify-between gap-2">
-            <button
-              type="button"
-              disabled={aiTesting || !aiConfig?.isConfigured}
-              onClick={() => void testAI()}
-              className="fg-btn-surface inline-flex items-center gap-1.5 px-4 py-2 text-[13px] font-semibold cursor-pointer"
-            >
-              {aiTesting ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />}
-              <span>测试连通</span>
-            </button>
-            <button
-              type="button"
-              disabled={aiSaving}
-              onClick={() => void saveAIConfig()}
-              className="fg-btn-accent inline-flex items-center gap-1.5 px-5 py-2 text-[13px] font-semibold cursor-pointer"
-            >
-              {aiSaving && <Loader2 size={14} className="animate-spin" />}
-              <span>加密保存</span>
-            </button>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              {aiConfig?.hasApiKey && (
+                <button
+                  type="button"
+                  disabled={aiSaving || aiTesting}
+                  onClick={() => void clearAIKey()}
+                  className="rounded-full px-3 py-2 text-[12px] font-semibold cursor-pointer"
+                  style={{ backgroundColor: "var(--status-urgent-soft)", color: "var(--status-urgent)" }}
+                >
+                  清除密钥
+                </button>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={aiSaving || aiTesting}
+                onClick={() => void saveAIConfig(false)}
+                className="fg-btn-surface inline-flex items-center gap-1.5 px-4 py-2 text-[13px] font-semibold cursor-pointer"
+              >
+                {aiSaving && <Loader2 size={14} className="animate-spin" />}
+                <span>仅保存</span>
+              </button>
+              <button
+                type="button"
+                disabled={aiSaving || aiTesting || (!aiApiKey.trim() && !aiConfig?.hasApiKey)}
+                onClick={() => void testAI()}
+                className="fg-btn-accent inline-flex items-center gap-1.5 px-4 py-2 text-[13px] font-semibold cursor-pointer"
+              >
+                {aiTesting ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />}
+                <span>保存并测试连接</span>
+              </button>
+            </div>
           </div>
         }
       >
@@ -729,6 +821,27 @@ export function KitchenView() {
               {aiStatus}
             </div>
           )}
+          <div className="flex flex-wrap gap-1.5">
+            {[
+              { title: "OpenAI", url: "https://api.openai.com/v1", model: "gpt-4o-mini" },
+              { title: "DeepSeek", url: "https://api.deepseek.com/v1", model: "deepseek-chat" },
+              { title: "通义兼容", url: "https://dashscope.aliyuncs.com/compatible-mode/v1", model: "qwen-vl-max" },
+              { title: "硅基流动", url: "https://api.siliconflow.cn/v1", model: "Qwen/Qwen2.5-VL-72B-Instruct" },
+            ].map((p) => (
+              <button
+                key={p.title}
+                type="button"
+                onClick={() => {
+                  setAiBaseURL(p.url);
+                  setAiTextModel(p.model);
+                  if (aiReuseModel) setAiVisionModel(p.model);
+                }}
+                className="fg-btn-surface px-3 py-1 text-[12px] font-medium cursor-pointer"
+              >
+                {p.title}
+              </button>
+            ))}
+          </div>
           <div>
             <label className="mb-1 block text-[11px] font-semibold" style={{ color: "var(--app-text-secondary)" }}>OpenAI 兼容接口地址 (Base URL)</label>
             <input

@@ -36,6 +36,52 @@ function stripThinkAndFence(raw: string): string {
   return s.trim();
 }
 
+function salvageCompleteRecipeObjects(raw: string): Record<string, unknown>[] {
+  const cleaned = raw.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
+  const keyMatch = cleaned.match(/"recipes"\s*:\s*\[/i);
+  const startIdx = keyMatch?.index !== undefined ? keyMatch.index + keyMatch[0].length : cleaned.indexOf("[");
+  if (startIdx < 0) return [];
+  const results: Record<string, unknown>[] = [];
+  let depth = 0;
+  let objStart = -1;
+  let inStr = false;
+  let escaped = false;
+  for (let i = startIdx; i < cleaned.length; i++) {
+    const ch = cleaned[i];
+    if (inStr) {
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === '"') inStr = false;
+      continue;
+    }
+    if (ch === '"') {
+      inStr = true;
+      continue;
+    }
+    if (ch === "{") {
+      if (depth === 0) objStart = i;
+      depth += 1;
+    } else if (ch === "}") {
+      depth -= 1;
+      if (depth === 0 && objStart >= 0) {
+        const snippet = cleaned.slice(objStart, i + 1).replace(/,\s*([}\]])/g, "$1");
+        try {
+          const parsed = JSON.parse(snippet) as Record<string, unknown>;
+          if (parsed && typeof parsed.title === "string" && parsed.title.trim()) {
+            results.push(parsed);
+          }
+        } catch {
+          // ignore malformed fragment
+        }
+        objStart = -1;
+      }
+    } else if (ch === "]" && depth === 0) {
+      break;
+    }
+  }
+  return results;
+}
+
 async function callOpenAICompatible(
   cfg: AIConfigSecretPayload,
   options: {
@@ -67,6 +113,7 @@ async function callOpenAICompatible(
 
   const resp = await fetch(url, {
     method: "POST",
+    signal: AbortSignal.timeout(55_000),
     headers: {
       "content-type": "application/json",
       authorization: `Bearer ${cfg.apiKey.trim()}`,
@@ -105,6 +152,11 @@ async function callOpenAICompatible(
     content = msg.content.map((p) => p.text ?? "").join("\n");
   }
   if (!content.trim()) {
+    if (typeof msg?.reasoning_content === "string" && msg.reasoning_content.trim()) {
+      throw new Error(
+        `模型仅返回思考过程未输出 JSON（finish_reason=${first?.finish_reason ?? "unknown"}），请切换非纯思考模型或重试。`,
+      );
+    }
     throw new Error("模型未返回有效文本内容。");
   }
   return { content, finishReason: first?.finish_reason ?? null };
@@ -180,6 +232,19 @@ export async function handleAIProxy(
           model,
         });
       } catch {
+        // Salvage complete recipe objects if output was truncated mid-array by max_tokens
+        if (action === "recommend") {
+          const salvaged = salvageCompleteRecipeObjects(result.content);
+          if (salvaged.length > 0) {
+            return jsonResponse({
+              ok: true,
+              data: { recipes: salvaged },
+              raw: result.content,
+              finishReason: result.finishReason,
+              model,
+            });
+          }
+        }
         return jsonResponse({
           ok: true,
           data: null,

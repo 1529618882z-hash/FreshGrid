@@ -98,7 +98,7 @@ function makeEmptySeededData(): LocalHouseholdData {
   return {
     zones: createDefaultZones(now),
     items: [],
-    recipes: createDefaultSeedRecipes(now),
+    recipes: [],
     mealPlans: [],
     cookware: createDefaultCookware(now),
     barcodes: [],
@@ -119,7 +119,7 @@ function loadCachedData(): LocalHouseholdData {
     return {
       zones: parsed.zones?.length ? parsed.zones : fallback.zones,
       items: parsed.items ?? [],
-      recipes: parsed.recipes?.length ? parsed.recipes : fallback.recipes,
+      recipes: parsed.recipes ?? [],
       mealPlans: parsed.mealPlans ?? [],
       cookware: parsed.cookware?.length ? parsed.cookware : fallback.cookware,
       barcodes: parsed.barcodes ?? [],
@@ -257,7 +257,12 @@ export interface FreshGridContextValue {
   login: (passphrase: string) => Promise<void>;
   logout: () => Promise<void>;
   syncNow: () => Promise<void>;
+  forceRefreshFromCloud: () => Promise<void>;
   refreshServiceConfigs: () => Promise<void>;
+  aiSettingsRequestNonce: number;
+  openCloudAISettings: () => void;
+  cleanupWebSeedRecipes: () => number;
+  loadBuiltInSeedRecipes: () => number;
 
   // Inventory & zones
   saveItem: (item: InventoryItem, isNew?: boolean) => void;
@@ -365,6 +370,12 @@ export function FreshGridProvider({ children }: { children: React.ReactNode }) {
 
   const [aiConfig, setAiConfig] = useState<AIConfigPublicSummary | null>(null);
   const [barcodeConfig, setBarcodeConfig] = useState<BarcodeConfigPublicSummary | null>(null);
+  const [aiSettingsRequestNonce, setAiSettingsRequestNonce] = useState(0);
+
+  const openCloudAISettings = useCallback(() => {
+    setSelectedTab("kitchen");
+    setAiSettingsRequestNonce((n) => n + 1);
+  }, []);
 
   const pushTimerRef = useRef<number | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
@@ -556,8 +567,9 @@ export function FreshGridProvider({ children }: { children: React.ReactNode }) {
         if (cancelled) return;
 
         if (status.latestSeq === 0 && status.activeEntityCount === 0) {
-          // Brand new empty cloud: bootstrap with our seeded defaults
-          const allChanges = dataToFullUpsertChanges(dataRef.current);
+          // Brand new empty cloud: initialize base zones/cookware/profile/prefs without auto-injecting 24 seed recipes
+          const baseOnly: LocalHouseholdData = { ...dataRef.current, recipes: [] };
+          const allChanges = dataToFullUpsertChanges(baseOnly);
           const boot = await apiClient.bootstrap(deviceId, "merge", allChanges);
           if (!cancelled) {
             setLastServerSeq(boot.latestSeq);
@@ -565,7 +577,7 @@ export function FreshGridProvider({ children }: { children: React.ReactNode }) {
             setLastSyncedAtMs(Date.now());
           }
         } else if (lastSeqRef.current === 0) {
-          // Existing cloud data + fresh browser: pull authoritative cloud snapshot
+          // Existing cloud data + fresh browser: pull authoritative cloud snapshot verbatim
           const boot = await apiClient.bootstrap(deviceId, "replace_local", []);
           if (!cancelled && boot.entities.length > 0) {
             const hydrated = applyRemoteChangesToData(
@@ -588,7 +600,7 @@ export function FreshGridProvider({ children }: { children: React.ReactNode }) {
               ...hydrated,
               zones: hydrated.zones.length ? hydrated.zones : createDefaultZones(),
               cookware: hydrated.cookware.length ? hydrated.cookware : createDefaultCookware(),
-              recipes: hydrated.recipes.length ? hydrated.recipes : createDefaultSeedRecipes(),
+              recipes: hydrated.recipes,
             });
             setLastServerSeq(boot.latestSeq);
             localStorage.setItem(SEQ_KEY, String(boot.latestSeq));
@@ -1834,6 +1846,83 @@ export function FreshGridProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
+  const forceRefreshFromCloud = useCallback(async () => {
+    setSyncState("syncing");
+    setSyncError(null);
+    try {
+      await refreshServiceConfigs();
+      const boot = await apiClient.bootstrap(deviceId, "replace_local", []);
+      const hydrated = applyRemoteChangesToData(
+        {
+          zones: [],
+          items: [],
+          recipes: [],
+          mealPlans: [],
+          cookware: [],
+          barcodes: [],
+          profile: createDefaultProfile(),
+          activityLogs: [],
+          consumables: [],
+          aliases: [],
+          preferences: createDefaultPreferences(),
+        },
+        boot.entities,
+      );
+      setData({
+        ...hydrated,
+        zones: hydrated.zones.length ? hydrated.zones : createDefaultZones(),
+        cookware: hydrated.cookware.length ? hydrated.cookware : createDefaultCookware(),
+        recipes: hydrated.recipes,
+      });
+      outboxRef.current = [];
+      persistOutbox();
+      setLastServerSeq(boot.latestSeq);
+      localStorage.setItem(SEQ_KEY, String(boot.latestSeq));
+      setLastSyncedAtMs(Date.now());
+      setSyncState(wsRef.current?.readyState === WebSocket.OPEN ? "live" : "idle");
+    } catch (err) {
+      setSyncError(err instanceof Error ? err.message : "全量拉取失败");
+      setSyncState("error");
+    }
+  }, [deviceId, persistOutbox, refreshServiceConfigs]);
+
+  const cleanupWebSeedRecipes = useCallback((): number => {
+    const targets = dataRef.current.recipes.filter((r) =>
+      r.id.toUpperCase().startsWith("00000000-0000-4000-8200-"),
+    );
+    if (targets.length === 0) return 0;
+    const now = Date.now();
+    const targetIds = new Set(targets.map((r) => r.id));
+    setData((prev) => ({ ...prev, recipes: prev.recipes.filter((r) => !targetIds.has(r.id)) }));
+    queueChanges(
+      targets.map((r) => ({
+        entityType: "recipe" as const,
+        entityId: r.id,
+        op: "delete" as const,
+        updatedAtMs: Math.max(now, r.updatedAtMs + 1000),
+        deletedAtMs: Math.max(now, r.updatedAtMs + 1000),
+      })),
+    );
+    return targets.length;
+  }, [queueChanges]);
+
+  const loadBuiltInSeedRecipes = useCallback((): number => {
+    const existingTitles = new Set(dataRef.current.recipes.map((r) => r.title.trim()));
+    const seeds = createDefaultSeedRecipes(Date.now()).filter((r) => !existingTitles.has(r.title.trim()));
+    if (seeds.length === 0) return 0;
+    setData((prev) => ({ ...prev, recipes: [...prev.recipes, ...seeds] }));
+    queueChanges(
+      seeds.map((r) => ({
+        entityType: "recipe" as const,
+        entityId: r.id,
+        op: "upsert" as const,
+        payload: r as unknown as Record<string, unknown>,
+        updatedAtMs: r.updatedAtMs,
+      })),
+    );
+    return seeds.length;
+  }, [queueChanges]);
+
   const value: FreshGridContextValue = {
     authenticated,
     authChecked,
@@ -1854,7 +1943,12 @@ export function FreshGridProvider({ children }: { children: React.ReactNode }) {
     login,
     logout,
     syncNow: flushOutboxAndPull,
+    forceRefreshFromCloud,
     refreshServiceConfigs,
+    aiSettingsRequestNonce,
+    openCloudAISettings,
+    cleanupWebSeedRecipes,
+    loadBuiltInSeedRecipes,
     saveItem,
     markItemConsumed,
     markItemDiscarded,

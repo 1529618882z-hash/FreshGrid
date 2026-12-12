@@ -23,7 +23,7 @@ export function AIVisionImportSheet({
   onClose: () => void;
   initialMode?: "items" | "receipt";
 }) {
-  const { data, saveItem, aiConfig } = useFreshGrid();
+  const { data, saveItem, aiConfig, openCloudAISettings } = useFreshGrid();
   const [mode, setMode] = useState<"items" | "receipt">(initialMode);
   const [images, setImages] = useState<string[]>([]);
   const [drafts, setDrafts] = useState<RecognizedItemDraft[]>([]);
@@ -165,10 +165,20 @@ export function AIVisionImportSheet({
 
         {!aiConfig?.isConfigured && (
           <div
-            className="rounded-[14px] px-3.5 py-2.5 text-[12px]"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-[14px] px-3.5 py-2.5 text-[12px]"
             style={{ backgroundColor: "var(--status-soon-soft)", color: "var(--status-soon)" }}
           >
-            尚未配置云端 AI 密钥，请先前往「厨房 → AI 服务配置」填写并保存。
+            <span>手机端 API Key 仅存本机钥匙串，请先在云端配置一次 AI 接口密钥。</span>
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                openCloudAISettings();
+              }}
+              className="fg-btn-accent px-3 py-1 text-[11px] font-semibold cursor-pointer"
+            >
+              立即配置 AI
+            </button>
           </div>
         )}
 

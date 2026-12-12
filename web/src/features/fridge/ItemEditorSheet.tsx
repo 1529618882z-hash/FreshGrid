@@ -79,7 +79,7 @@ export function ItemEditorSheet({
   prefill?: ItemEditorPrefill | null;
   defaultZoneId?: string | null;
 }) {
-  const { data, saveItem, deleteItem, aiConfig } = useFreshGrid();
+  const { data, saveItem, deleteItem, aiConfig, openCloudAISettings } = useFreshGrid();
   const activeZones = useMemo(
     () => data.zones.filter((z) => !z.isArchived).sort((a, b) => a.sortOrder - b.sortOrder),
     [data.zones],
@@ -677,15 +677,29 @@ export function ItemEditorSheet({
         <section className="fg-secondary-card space-y-3">
           <div className="flex items-center justify-between">
             <span className="text-[13px] font-bold">营养参数（每 100g/ml）</span>
-            <button
-              type="button"
-              disabled={!aiConfig?.isConfigured || estimatingAI || !name.trim()}
-              onClick={() => void handleAIEstimate()}
-              className="fg-btn-soft inline-flex items-center gap-1 px-3 py-1 text-[12px] font-semibold disabled:opacity-45 cursor-pointer"
-            >
-              {estimatingAI ? <Loader2 size={13} className="animate-spin" /> : <Sparkles size={13} />}
-              <span>AI 估算</span>
-            </button>
+            {aiConfig?.isConfigured ? (
+              <button
+                type="button"
+                disabled={estimatingAI || !name.trim()}
+                onClick={() => void handleAIEstimate()}
+                className="fg-btn-soft inline-flex items-center gap-1 px-3 py-1 text-[12px] font-semibold disabled:opacity-45 cursor-pointer"
+              >
+                {estimatingAI ? <Loader2 size={13} className="animate-spin" /> : <Sparkles size={13} />}
+                <span>AI 估算</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  openCloudAISettings();
+                }}
+                className="fg-btn-surface inline-flex items-center gap-1 px-3 py-1 text-[11px] font-semibold cursor-pointer"
+              >
+                <Sparkles size={12} />
+                <span>配置云端 AI</span>
+              </button>
+            )}
           </div>
           <div className="grid grid-cols-4 gap-2">
             {[

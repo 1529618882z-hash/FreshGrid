@@ -222,6 +222,7 @@ export async function applyPushChanges(
   db: D1Database,
   req: SyncPushRequest,
   enableNaturalKeyMerge = true,
+  forceOverwrite = false,
 ): Promise<SyncPushResponse> {
   const deviceId = (req.deviceId || "unknown").trim().slice(0, 64) || "unknown";
   const nowMs = Date.now();
@@ -286,7 +287,7 @@ export async function applyPushChanges(
         incomingUpdatedMs,
         Math.floor(Number(incoming.deletedAtMs) || incomingUpdatedMs),
       );
-      if (existing) {
+      if (existing && !forceOverwrite) {
         const existingStamp = Math.max(
           Number(existing.updated_at_ms),
           Number(existing.deleted_at_ms ?? 0),
@@ -354,7 +355,7 @@ export async function applyPushChanges(
     );
     const payloadJson = JSON.stringify(normalizedPayload);
 
-    if (existing) {
+    if (existing && !forceOverwrite) {
       const existingStamp = Math.max(
         Number(existing.updated_at_ms),
         Number(existing.deleted_at_ms ?? 0),
@@ -480,13 +481,21 @@ export async function handleBootstrap(
   if (mode === "replace_cloud") {
     const activeRows = await db
       .prepare(
-        `SELECT entity_type, entity_id FROM sync_entities WHERE deleted_at_ms IS NULL`,
+        `SELECT entity_type, entity_id, updated_at_ms FROM sync_entities WHERE deleted_at_ms IS NULL`,
       )
-      .all<{ entity_type: string; entity_id: string }>();
+      .all<{ entity_type: string; entity_id: string; updated_at_ms: number }>();
 
     const incomingKeys = new Set(
       (req.changes ?? []).map((c) => `${c.entityType}:${c.entityId.trim()}`),
     );
+
+    let maxExistingTs = nowMs;
+    for (const row of activeRows.results ?? []) {
+      const ts = Number(row.updated_at_ms) || 0;
+      if (ts > maxExistingTs) maxExistingTs = ts;
+    }
+    const forceDeleteStamp = maxExistingTs + 1;
+    const forceUpsertStamp = forceDeleteStamp + 1;
 
     const combined: SyncChangeInput[] = [];
     for (const row of activeRows.results ?? []) {
@@ -496,8 +505,8 @@ export async function handleBootstrap(
           entityType: row.entity_type,
           entityId: row.entity_id,
           op: "delete",
-          updatedAtMs: nowMs + 1,
-          deletedAtMs: nowMs + 1,
+          updatedAtMs: forceDeleteStamp,
+          deletedAtMs: forceDeleteStamp,
         });
       }
     }
@@ -505,12 +514,12 @@ export async function handleBootstrap(
       if (c.op === "upsert") {
         combined.push({
           ...c,
-          updatedAtMs: Math.max(nowMs + 2, Math.floor(Number(c.updatedAtMs) || nowMs + 2)),
+          updatedAtMs: Math.max(forceUpsertStamp, Math.floor(Number(c.updatedAtMs) || forceUpsertStamp)),
         });
       }
     }
     if (combined.length > 0) {
-      const pushRes = await applyPushChanges(db, { deviceId, changes: combined }, false);
+      const pushRes = await applyPushChanges(db, { deviceId, changes: combined }, false, true);
       remappedIds = pushRes.remappedIds;
     }
   } else if (mode === "merge") {

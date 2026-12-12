@@ -65,7 +65,7 @@ export function RecipeImportSheet({
   onClose: () => void;
   onImported: (recipe: RecipeRecord) => void;
 }) {
-  const { upsertRecipe, aiConfig } = useFreshGrid();
+  const { upsertRecipe, aiConfig, openCloudAISettings } = useFreshGrid();
   const [text, setText] = useState("");
   const [loadingAI, setLoadingAI] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -146,6 +146,25 @@ export function RecipeImportSheet({
             填入示例 SOP
           </button>
         </div>
+
+        {!aiConfig?.isConfigured && (
+          <div
+            className="flex flex-wrap items-center justify-between gap-2 rounded-[12px] px-3.5 py-2 text-[12px]"
+            style={{ backgroundColor: "var(--status-soon-soft)", color: "var(--status-soon)" }}
+          >
+            <span>未配置云端 AI 时仍可使用「离线极速解析」；如需 AI 标准化，先在云端填入密钥。</span>
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                openCloudAISettings();
+              }}
+              className="fg-btn-accent px-3 py-1 text-[11px] font-semibold cursor-pointer"
+            >
+              配置云端 AI
+            </button>
+          </div>
+        )}
 
         {notice && (
           <div
