@@ -206,6 +206,18 @@ function entityOrderRank(t: SyncEntityType): number {
   }
 }
 
+const D1_BATCH_CHUNK_SIZE = 100;
+
+async function runStatementsInBatches(
+  db: D1Database,
+  statements: D1PreparedStatement[],
+): Promise<void> {
+  for (let i = 0; i < statements.length; i += D1_BATCH_CHUNK_SIZE) {
+    const chunk = statements.slice(i, i + D1_BATCH_CHUNK_SIZE);
+    await db.batch(chunk);
+  }
+}
+
 export async function applyPushChanges(
   db: D1Database,
   req: SyncPushRequest,
@@ -217,9 +229,37 @@ export async function applyPushChanges(
     .filter((c) => c && isSyncEntityType(c.entityType) && typeof c.entityId === "string" && c.entityId.trim().length > 0)
     .sort((a, b) => entityOrderRank(a.entityType) - entityOrderRank(b.entityType));
 
+  if (validChanges.length === 0) {
+    return {
+      acceptedCount: 0,
+      skippedCount: 0,
+      remappedIds: {},
+      latestSeq: await getLatestSeq(db),
+      serverTimeMs: Date.now(),
+    };
+  }
+
+  // Load current household entity index in a single D1 round-trip instead of per-row SELECTs
+  const existingRows = await db
+    .prepare(
+      `SELECT entity_type, entity_id, natural_key, payload_json, updated_at_ms, deleted_at_ms, origin_device_id, server_seq
+       FROM sync_entities`,
+    )
+    .all<EntityRow>();
+
+  const byId = new Map<string, EntityRow>();
+  const byNatural = new Map<string, EntityRow>();
+  for (const row of existingRows.results ?? []) {
+    byId.set(`${row.entity_type}:${row.entity_id}`, row);
+    if (row.natural_key && row.deleted_at_ms === null) {
+      byNatural.set(`${row.entity_type}:${row.natural_key}`, row);
+    }
+  }
+
   let acceptedCount = 0;
   let skippedCount = 0;
   const remappedIds: Record<string, string> = {};
+  const statements: D1PreparedStatement[] = [];
 
   for (const incoming of validChanges) {
     const rawId = incoming.entityId.trim();
@@ -227,32 +267,14 @@ export async function applyPushChanges(
     const naturalKey =
       incoming.op === "upsert" ? computeNaturalKey(incoming.entityType, incoming.payload) : null;
 
-    // Look up existing row by explicit ID first, then by natural key if merging built-ins/singletons
-    let existing = await db
-      .prepare(
-        `SELECT entity_type, entity_id, natural_key, payload_json, updated_at_ms, deleted_at_ms, origin_device_id, server_seq
-         FROM sync_entities
-         WHERE entity_type = ? AND entity_id = ?`,
-      )
-      .bind(incoming.entityType, rawId)
-      .first<EntityRow>();
-
+    let existing = byId.get(`${incoming.entityType}:${rawId}`);
     let canonicalId = rawId;
 
     if (!existing && enableNaturalKeyMerge && naturalKey) {
-      const byNatural = await db
-        .prepare(
-          `SELECT entity_type, entity_id, natural_key, payload_json, updated_at_ms, deleted_at_ms, origin_device_id, server_seq
-           FROM sync_entities
-           WHERE entity_type = ? AND natural_key = ? AND deleted_at_ms IS NULL
-           LIMIT 1`,
-        )
-        .bind(incoming.entityType, naturalKey)
-        .first<EntityRow>();
-
-      if (byNatural) {
-        existing = byNatural;
-        canonicalId = byNatural.entity_id;
+      const matchedNatural = byNatural.get(`${incoming.entityType}:${naturalKey}`);
+      if (matchedNatural) {
+        existing = matchedNatural;
+        canonicalId = matchedNatural.entity_id;
         if (canonicalId !== rawId) {
           remappedIds[rawId] = canonicalId;
         }
@@ -279,29 +301,40 @@ export async function applyPushChanges(
         }
       }
 
-      const insertChange = await db
-        .prepare(
-          `INSERT INTO sync_changes (entity_type, entity_id, op, payload_json, updated_at_ms, deleted_at_ms, origin_device_id, created_at_ms)
-           VALUES (?, ?, 'delete', NULL, ?, ?, ?, ?)`,
-        )
-        .bind(incoming.entityType, canonicalId, deletedAtMs, deletedAtMs, deviceId, nowMs)
-        .run();
+      statements.push(
+        db
+          .prepare(
+            `INSERT INTO sync_changes (entity_type, entity_id, op, payload_json, updated_at_ms, deleted_at_ms, origin_device_id, created_at_ms)
+             VALUES (?, ?, 'delete', NULL, ?, ?, ?, ?)`,
+          )
+          .bind(incoming.entityType, canonicalId, deletedAtMs, deletedAtMs, deviceId, nowMs),
+        db
+          .prepare(
+            `INSERT INTO sync_entities (entity_type, entity_id, natural_key, payload_json, updated_at_ms, deleted_at_ms, origin_device_id, server_seq)
+             VALUES (?, ?, NULL, '{}', ?, ?, ?, last_insert_rowid())
+             ON CONFLICT (entity_type, entity_id) DO UPDATE SET
+               natural_key = NULL,
+               updated_at_ms = excluded.updated_at_ms,
+               deleted_at_ms = excluded.deleted_at_ms,
+               origin_device_id = excluded.origin_device_id,
+               server_seq = excluded.server_seq`,
+          )
+          .bind(incoming.entityType, canonicalId, deletedAtMs, deletedAtMs, deviceId),
+      );
 
-      const seq = Number(insertChange.meta.last_row_id ?? 0);
-
-      await db
-        .prepare(
-          `INSERT INTO sync_entities (entity_type, entity_id, natural_key, payload_json, updated_at_ms, deleted_at_ms, origin_device_id, server_seq)
-           VALUES (?, ?, NULL, '{}', ?, ?, ?, ?)
-           ON CONFLICT (entity_type, entity_id) DO UPDATE SET
-             natural_key = NULL,
-             updated_at_ms = excluded.updated_at_ms,
-             deleted_at_ms = excluded.deleted_at_ms,
-             origin_device_id = excluded.origin_device_id,
-             server_seq = excluded.server_seq`,
-        )
-        .bind(incoming.entityType, canonicalId, deletedAtMs, deletedAtMs, deviceId, seq)
-        .run();
+      if (existing?.natural_key) {
+        byNatural.delete(`${incoming.entityType}:${existing.natural_key}`);
+      }
+      byId.set(`${incoming.entityType}:${canonicalId}`, {
+        entity_type: incoming.entityType,
+        entity_id: canonicalId,
+        natural_key: null,
+        payload_json: "{}",
+        updated_at_ms: deletedAtMs,
+        deleted_at_ms: deletedAtMs,
+        origin_device_id: deviceId,
+        server_seq: 0,
+      });
 
       acceptedCount += 1;
       continue;
@@ -326,12 +359,10 @@ export async function applyPushChanges(
         Number(existing.updated_at_ms),
         Number(existing.deleted_at_ms ?? 0),
       );
-      // Never let a stale upsert resurrect a newer tombstone or overwrite a newer edit
       if (existingStamp > incomingUpdatedMs) {
         skippedCount += 1;
         continue;
       }
-      // Identical timestamp + identical payload -> idempotent no-op
       if (
         existingStamp === incomingUpdatedMs &&
         existing.deleted_at_ms === null &&
@@ -342,40 +373,55 @@ export async function applyPushChanges(
       }
     }
 
-    const insertChange = await db
-      .prepare(
-        `INSERT INTO sync_changes (entity_type, entity_id, op, payload_json, updated_at_ms, deleted_at_ms, origin_device_id, created_at_ms)
-         VALUES (?, ?, 'upsert', ?, ?, NULL, ?, ?)`,
-      )
-      .bind(incoming.entityType, canonicalId, payloadJson, incomingUpdatedMs, deviceId, nowMs)
-      .run();
+    statements.push(
+      db
+        .prepare(
+          `INSERT INTO sync_changes (entity_type, entity_id, op, payload_json, updated_at_ms, deleted_at_ms, origin_device_id, created_at_ms)
+           VALUES (?, ?, 'upsert', ?, ?, NULL, ?, ?)`,
+        )
+        .bind(incoming.entityType, canonicalId, payloadJson, incomingUpdatedMs, deviceId, nowMs),
+      db
+        .prepare(
+          `INSERT INTO sync_entities (entity_type, entity_id, natural_key, payload_json, updated_at_ms, deleted_at_ms, origin_device_id, server_seq)
+           VALUES (?, ?, ?, ?, ?, NULL, ?, last_insert_rowid())
+           ON CONFLICT (entity_type, entity_id) DO UPDATE SET
+             natural_key = excluded.natural_key,
+             payload_json = excluded.payload_json,
+             updated_at_ms = excluded.updated_at_ms,
+             deleted_at_ms = NULL,
+             origin_device_id = excluded.origin_device_id,
+             server_seq = excluded.server_seq`,
+        )
+        .bind(
+          incoming.entityType,
+          canonicalId,
+          naturalKey,
+          payloadJson,
+          incomingUpdatedMs,
+          deviceId,
+        ),
+    );
 
-    const seq = Number(insertChange.meta.last_row_id ?? 0);
-
-    await db
-      .prepare(
-        `INSERT INTO sync_entities (entity_type, entity_id, natural_key, payload_json, updated_at_ms, deleted_at_ms, origin_device_id, server_seq)
-         VALUES (?, ?, ?, ?, ?, NULL, ?, ?)
-         ON CONFLICT (entity_type, entity_id) DO UPDATE SET
-           natural_key = excluded.natural_key,
-           payload_json = excluded.payload_json,
-           updated_at_ms = excluded.updated_at_ms,
-           deleted_at_ms = NULL,
-           origin_device_id = excluded.origin_device_id,
-           server_seq = excluded.server_seq`,
-      )
-      .bind(
-        incoming.entityType,
-        canonicalId,
-        naturalKey,
-        payloadJson,
-        incomingUpdatedMs,
-        deviceId,
-        seq,
-      )
-      .run();
+    const updatedRow: EntityRow = {
+      entity_type: incoming.entityType,
+      entity_id: canonicalId,
+      natural_key: naturalKey,
+      payload_json: payloadJson,
+      updated_at_ms: incomingUpdatedMs,
+      deleted_at_ms: null,
+      origin_device_id: deviceId,
+      server_seq: 0,
+    };
+    byId.set(`${incoming.entityType}:${canonicalId}`, updatedRow);
+    if (naturalKey) {
+      byNatural.set(`${incoming.entityType}:${naturalKey}`, updatedRow);
+    }
 
     acceptedCount += 1;
+  }
+
+  if (statements.length > 0) {
+    await runStatementsInBatches(db, statements);
   }
 
   const latestSeq = await getLatestSeq(db);
@@ -432,7 +478,6 @@ export async function handleBootstrap(
   let remappedIds: Record<string, string> = {};
 
   if (mode === "replace_cloud") {
-    // Tombstone all existing active cloud entities so other connected devices cleanly drop stale records
     const activeRows = await db
       .prepare(
         `SELECT entity_type, entity_id FROM sync_entities WHERE deleted_at_ms IS NULL`,
@@ -443,32 +488,29 @@ export async function handleBootstrap(
       (req.changes ?? []).map((c) => `${c.entityType}:${c.entityId.trim()}`),
     );
 
-    const deletes: SyncChangeInput[] = [];
+    const combined: SyncChangeInput[] = [];
     for (const row of activeRows.results ?? []) {
       if (!isSyncEntityType(row.entity_type)) continue;
       if (!incomingKeys.has(`${row.entity_type}:${row.entity_id}`)) {
-        deletes.push({
+        combined.push({
           entityType: row.entity_type,
           entityId: row.entity_id,
           op: "delete",
-          updatedAtMs: nowMs,
-          deletedAtMs: nowMs,
+          updatedAtMs: nowMs + 1,
+          deletedAtMs: nowMs + 1,
         });
       }
     }
-    if (deletes.length > 0) {
-      await applyPushChanges(db, { deviceId, changes: deletes }, false);
+    for (const c of req.changes ?? []) {
+      if (c.op === "upsert") {
+        combined.push({
+          ...c,
+          updatedAtMs: Math.max(nowMs + 2, Math.floor(Number(c.updatedAtMs) || nowMs + 2)),
+        });
+      }
     }
-
-    // Force client timestamps to win during explicit replace_cloud
-    const bumpedUpserts: SyncChangeInput[] = (req.changes ?? [])
-      .filter((c) => c.op === "upsert")
-      .map((c) => ({
-        ...c,
-        updatedAtMs: Math.max(nowMs + 1, Math.floor(Number(c.updatedAtMs) || nowMs + 1)),
-      }));
-    if (bumpedUpserts.length > 0) {
-      const pushRes = await applyPushChanges(db, { deviceId, changes: bumpedUpserts }, false);
+    if (combined.length > 0) {
+      const pushRes = await applyPushChanges(db, { deviceId, changes: combined }, false);
       remappedIds = pushRes.remappedIds;
     }
   } else if (mode === "merge") {
@@ -478,27 +520,61 @@ export async function handleBootstrap(
     }
   }
 
-  const entities = await fetchAllActiveSnapshot(db);
-  const latestSeq = await getLatestSeq(db);
-  const mediaRows = await db
-    .prepare(
+  const [entitiesRes, seqRes, mediaRes] = await db.batch([
+    db.prepare(
+      `SELECT entity_type, entity_id, payload_json, updated_at_ms, deleted_at_ms, origin_device_id, server_seq
+       FROM sync_entities
+       WHERE deleted_at_ms IS NULL
+       ORDER BY server_seq ASC`,
+    ),
+    db.prepare(`SELECT COALESCE(MAX(seq), 0) AS latest FROM sync_changes`),
+    db.prepare(
       `SELECT file_name, byte_size, sha256, updated_at_ms
        FROM media_blobs
        WHERE deleted_at_ms IS NULL`,
-    )
-    .all<{ file_name: string; byte_size: number; sha256: string; updated_at_ms: number }>();
+    ),
+  ]);
+
+  const entities: SyncChangeRecord[] = [];
+  for (const row of (entitiesRes.results ?? []) as EntityRow[]) {
+    if (!isSyncEntityType(row.entity_type)) continue;
+    let payload: Record<string, unknown> | null = null;
+    try {
+      payload = JSON.parse(row.payload_json) as Record<string, unknown>;
+    } catch {
+      payload = null;
+    }
+    entities.push({
+      seq: Number(row.server_seq),
+      entityType: row.entity_type,
+      entityId: row.entity_id,
+      op: "upsert",
+      payload,
+      updatedAtMs: Number(row.updated_at_ms),
+      deletedAtMs: null,
+      originDeviceId: row.origin_device_id,
+    });
+  }
+
+  const latestSeq = Number(((seqRes.results ?? [])[0] as { latest?: number } | undefined)?.latest ?? 0);
+  const mediaFiles = ((mediaRes.results ?? []) as Array<{
+    file_name: string;
+    byte_size: number;
+    sha256: string;
+    updated_at_ms: number;
+  }>).map((m) => ({
+    fileName: m.file_name,
+    byteSize: Number(m.byte_size),
+    sha256: m.sha256,
+    updatedAtMs: Number(m.updated_at_ms),
+  }));
 
   return {
     mode,
     latestSeq,
     remappedIds,
     entities,
-    mediaFiles: (mediaRows.results ?? []).map((m) => ({
-      fileName: m.file_name,
-      byteSize: Number(m.byte_size),
-      sha256: m.sha256,
-      updatedAtMs: Number(m.updated_at_ms),
-    })),
+    mediaFiles,
     serverTimeMs: Date.now(),
   };
 }
