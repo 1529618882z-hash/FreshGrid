@@ -21,11 +21,15 @@ on:
     branches: [main]
     paths-ignore:
       - "docs/**"
+      - "web/**"
+      - "cloud/**"
       - "*.md"
       - ".gitignore"
   pull_request:
     paths-ignore:
       - "docs/**"
+      - "web/**"
+      - "cloud/**"
       - "*.md"
       - ".gitignore"
 

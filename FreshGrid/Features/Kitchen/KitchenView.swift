@@ -194,13 +194,25 @@ struct KitchenView: View {
                 }
 
                 Section {
-                    LabeledContent("同步方式", value: "SwiftData + iCloud")
-                    LabeledContent("同步范围", value: "单 Apple ID 多设备")
+                    NavigationLink {
+                        CloudSyncSettingsView()
+                    } label: {
+                        HStack {
+                            Label("双端云同步", systemImage: "icloud.and.arrow.up")
+                            Spacer()
+                            Text(container.cloudSyncEngine.connectionState.title)
+                                .font(.footnote.weight(.medium))
+                                .foregroundStyle(
+                                    container.cloudSyncEngine.config.isEnabled ? Color.appAccent : Color.secondary
+                                )
+                        }
+                    }
+                    LabeledContent("同步架构", value: "Cloudflare D1 + WebSocket")
                     LabeledContent("本机 Agent 联动", value: "Siri 与快捷指令")
                 } header: {
-                    Text("数据与快捷指令")
+                    Text("双端同步与快捷指令")
                 } footer: {
-                    Text("已在系统「快捷指令」中注册 4 项原生指令：查询临期食材、按温区查询库存、打开快速入库、今天吃什么随机推荐。")
+                    Text("双端云同步支持免 CloudKit 权限自签部署，与 Web 网页端实时互通。已在系统「快捷指令」中注册 4 项原生指令。")
                 }
             }
             .navigationTitle("厨房")
@@ -293,6 +305,7 @@ struct KitchenView: View {
         settings.expiryLeadDays = leads.isEmpty ? [1] : leads
 
         try? container.settings.saveSettings()
+        container.notifyDataChanged()
         container.syncExpiryNotifications()
         container.syncConsumableNotifications()
     }

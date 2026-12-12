@@ -1,0 +1,3 @@
+# Copy to cloud/.dev.vars for local Wrangler dev (never commit .dev.vars!)
+HOUSEHOLD_PASSPHRASE=freshgrid-dev-passphrase
+CONFIG_ENCRYPTION_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef

@@ -1,4 +1,5 @@
 import Foundation
+import SwiftData
 import Testing
 @testable import FreshGrid
 
@@ -1596,6 +1597,198 @@ struct FreshGridDomainTests {
             isSeasoning: false,
             rules: []
         ) == 0)
+    }
+
+    @Test func cloudSyncConfigNormalizesURLAndWebSocketScheme() {
+        let bare = CloudSyncConfig(
+            serverURL: "food.example.com/",
+            isEnabled: true,
+            deviceId: "ios-test123",
+            lastServerSeq: 0,
+            lastSyncedAtMs: nil
+        )
+        #expect(bare.normalizedBaseURL?.absoluteString == "https://food.example.com")
+        #expect(bare.webSocketURL?.absoluteString == "wss://food.example.com/ws?deviceId=ios-test123")
+
+        let local = CloudSyncConfig(
+            serverURL: "http://127.0.0.1:8787/",
+            isEnabled: true,
+            deviceId: "ios-local",
+            lastServerSeq: 12,
+            lastSyncedAtMs: nil
+        )
+        #expect(local.normalizedBaseURL?.absoluteString == "http://127.0.0.1:8787")
+        #expect(local.webSocketURL?.absoluteString == "ws://127.0.0.1:8787/ws?deviceId=ios-local")
+    }
+
+    @Test func cloudSyncOutboxCapturesUpsertsDeletesAndPreventsEcho() throws {
+        let tmpURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("freshgrid-outbox-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: tmpURL) }
+
+        let outbox = SyncOutboxStore(fileURL: tmpURL)
+        let zoneId = UUID().uuidString
+        let zoneV1 = SyncStorageZoneDTO(
+            id: zoneId, name: "冷藏区", zoneTypeRaw: "chilled", temperatureLabel: "4-8°C",
+            sortOrder: 0, columnSpan: 2, heightWeight: 1.4, iconName: "refrigerator",
+            isArchived: false, updatedAtMs: 1000
+        )
+        let snapV1 = try SyncSnapshotItem.make(entityType: .storageZone, entityId: zoneId, updatedAtMs: 1000, dto: zoneV1)
+
+        // First capture enqueues upsert
+        let enqueued1 = outbox.captureLocalDiff(currentItems: [snapV1], nowMs: 1000)
+        #expect(enqueued1 == 1)
+        #expect(outbox.pendingCount == 1)
+        #expect(outbox.pendingChanges.first?.op == .upsert)
+
+        // Identical second capture produces zero new diffs
+        let enqueuedSame = outbox.captureLocalDiff(currentItems: [snapV1], nowMs: 1500)
+        #expect(enqueuedSame == 0)
+
+        // Acknowledge clears pending queue while keeping known hashes
+        outbox.acknowledge(outbox.pendingChanges)
+        #expect(outbox.pendingCount == 0)
+
+        // Modifying same zone enqueues updated upsert
+        var zoneV2 = zoneV1
+        zoneV2.name = "保鲜冷藏区"
+        zoneV2.updatedAtMs = 2000
+        let snapV2 = try SyncSnapshotItem.make(entityType: .storageZone, entityId: zoneId, updatedAtMs: 2000, dto: zoneV2)
+        let enqueued2 = outbox.captureLocalDiff(currentItems: [snapV2], nowMs: 2000)
+        #expect(enqueued2 == 1)
+        outbox.acknowledge(outbox.pendingChanges)
+
+        // Deleting zone locally emits explicit delete tombstone
+        let enqueuedDelete = outbox.captureLocalDiff(currentItems: [], nowMs: 3000)
+        #expect(enqueuedDelete == 1)
+        #expect(outbox.pendingChanges.first?.op == .delete)
+        #expect(outbox.pendingChanges.first?.deletedAtMs == 3000)
+
+        // Re-reading from disk preserves pending tombstone across app restart
+        let reloaded = SyncOutboxStore(fileURL: tmpURL)
+        #expect(reloaded.pendingCount == 1)
+        #expect(reloaded.pendingChanges.first?.op == .delete)
+
+        // Resetting known hashes after remote apply suppresses echo
+        reloaded.resetKnownHashes(from: [snapV2], clearPending: true)
+        #expect(reloaded.pendingCount == 0)
+        #expect(reloaded.captureLocalDiff(currentItems: [snapV2], nowMs: 4000) == 0)
+    }
+
+    @Test @MainActor func cloudSyncEngineAppliesRemoteZonesItemsRecipesAndTombstones() throws {
+        let modelContainer = AppModelContainerFactory.makeContainer(inMemory: true)
+        let outboxURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("freshgrid-engine-outbox-\(UUID().uuidString).json")
+        let consumableURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("freshgrid-engine-consumables-\(UUID().uuidString).json")
+        let aliasKey = "freshgrid.test.aliases.\(UUID().uuidString)"
+        let suiteName = "freshgrid.test.sync.\(UUID().uuidString)"
+        defer {
+            try? FileManager.default.removeItem(at: outboxURL)
+            try? FileManager.default.removeItem(at: consumableURL)
+            UserDefaults.standard.removeObject(forKey: aliasKey)
+            UserDefaults.standard.removePersistentDomain(forName: suiteName)
+        }
+
+        let consumableStore = ConsumableCountdownStore(fileURL: consumableURL)
+        let aliasStore = IngredientAliasStore(storageKey: aliasKey)
+        let engine = CloudSyncEngine(
+            modelContainer: modelContainer,
+            configStore: CloudSyncConfigStore(defaultsSuiteName: suiteName),
+            outboxStore: SyncOutboxStore(fileURL: outboxURL),
+            consumableStore: consumableStore,
+            aliasStore: aliasStore
+        )
+
+        let zoneUUID = UUID()
+        let itemUUID = UUID()
+        let recipeUUID = UUID()
+        let consumableUUID = UUID()
+
+        let zoneDTO = SyncStorageZoneDTO(
+            id: zoneUUID.uuidString, name: "冷藏区", zoneTypeRaw: "chilled", temperatureLabel: "4-8°C",
+            sortOrder: 0, columnSpan: 2, heightWeight: 1.4, iconName: "refrigerator",
+            isArchived: false, updatedAtMs: 5000
+        )
+        let itemDTO = SyncInventoryItemDTO(
+            id: itemUUID.uuidString, name: "鲜牛奶", brand: "每日鲜语", itemKindRaw: "fresh",
+            foodGroupRaw: "eggDairy", categoryTag: "milk", zoneId: zoneUUID.uuidString,
+            measureModeRaw: "exact", quantity: 950, unitRaw: "ml", fuzzyLevelRaw: "full",
+            remainingPercent: 100, isOpened: false, openedAtMs: nil, addedAtMs: 5000,
+            suggestedExpiryAtMs: 6000, expiryAtMs: 6000, expirySourceRaw: "manual",
+            nutritionBasisRaw: "per100ml", gramsPerUnit: nil, kcal: 64, proteinG: 3.6,
+            carbsG: 4.8, fatG: 3.5, unitPrice: nil, totalPrice: 19.9, currencyCode: "CNY",
+            barcode: "6901234567890", coverFileName: nil, coverStyleRaw: "symbol",
+            bowlTemplateId: nil, statusRaw: "active", notes: "来自 Web 端同步", updatedAtMs: 5000
+        )
+        let recipeDTO = SyncRecipeDTO(
+            id: recipeUUID.uuidString, title: "番茄鸡蛋面", summary: "快手晚餐", sourceRaw: "manual",
+            baseServings: 1, prepMinutes: 12, flavorTags: ["咸鲜"], goalTags: ["均衡"],
+            includesInstantFood: false, requiredCookwareCodes: ["soup_pot"],
+            ingredients: [RecipeIngredient(name: "番茄", amount: 2, unit: "个")],
+            steps: [RecipeStep(index: 1, phase: "煮制", instruction: "水开下面", timerSeconds: 180)],
+            qualityStandards: nil, perServingKcal: 420, perServingProteinG: 18,
+            perServingCarbsG: 62, perServingFatG: 10, coverFileName: nil,
+            isFavorite: true, cookedCount: 2, folderName: "快手面", createdAtMs: 5000, updatedAtMs: 5000
+        )
+        let consumableDTO = SyncConsumableDTO(
+            id: consumableUUID.uuidString, name: "净水器滤芯", category: "waterFilter",
+            iconName: "drop.fill", cycleDays: 180, lastReplacedAtMs: 5000, remindLeadDays: 14,
+            reminderEnabled: true, replacedCount: 1, historyDatesMs: [], notes: "", updatedAtMs: 5000
+        )
+
+        let incoming: [SyncChangeWire] = [
+            // Intentionally put item before zone to verify Engine sorts zones first
+            SyncChangeWire(
+                seq: 1, entityType: .inventoryItem, entityId: itemUUID.uuidString, op: .upsert,
+                payload: try SyncJSONValue.encodeDTO(itemDTO), updatedAtMs: 5000, deletedAtMs: nil, originDeviceId: "web-1"
+            ),
+            SyncChangeWire(
+                seq: 2, entityType: .storageZone, entityId: zoneUUID.uuidString, op: .upsert,
+                payload: try SyncJSONValue.encodeDTO(zoneDTO), updatedAtMs: 5000, deletedAtMs: nil, originDeviceId: "web-1"
+            ),
+            SyncChangeWire(
+                seq: 3, entityType: .recipe, entityId: recipeUUID.uuidString, op: .upsert,
+                payload: try SyncJSONValue.encodeDTO(recipeDTO), updatedAtMs: 5000, deletedAtMs: nil, originDeviceId: "web-1"
+            ),
+            SyncChangeWire(
+                seq: 4, entityType: .consumable, entityId: consumableUUID.uuidString, op: .upsert,
+                payload: try SyncJSONValue.encodeDTO(consumableDTO), updatedAtMs: 5000, deletedAtMs: nil, originDeviceId: "web-1"
+            )
+        ]
+
+        engine.applyRemoteChanges(incoming)
+
+        let ctx = modelContainer.mainContext
+        let fetchedItems = try ctx.fetch(FetchDescriptor<InventoryItem>())
+        #expect(fetchedItems.count == 1)
+        #expect(fetchedItems.first?.name == "鲜牛奶")
+        #expect(fetchedItems.first?.zone?.id == zoneUUID)
+
+        let fetchedRecipes = try ctx.fetch(FetchDescriptor<Recipe>())
+        #expect(fetchedRecipes.count == 1)
+        #expect(fetchedRecipes.first?.title == "番茄鸡蛋面")
+        #expect(fetchedRecipes.first?.folderName == "快手面")
+
+        let fetchedConsumables = consumableStore.loadAll()
+        #expect(fetchedConsumables.count == 1)
+        #expect(fetchedConsumables.first?.name == "净水器滤芯")
+
+        // Verify delete tombstone removes item and consumable cleanly
+        engine.applyRemoteChanges([
+            SyncChangeWire(
+                seq: 5, entityType: .inventoryItem, entityId: itemUUID.uuidString, op: .delete,
+                payload: nil, updatedAtMs: 6000, deletedAtMs: 6000, originDeviceId: "web-1"
+            ),
+            SyncChangeWire(
+                seq: 6, entityType: .consumable, entityId: consumableUUID.uuidString, op: .delete,
+                payload: nil, updatedAtMs: 6000, deletedAtMs: 6000, originDeviceId: "web-1"
+            )
+        ])
+
+        let remainingItems = try ctx.fetch(FetchDescriptor<InventoryItem>())
+        #expect(remainingItems.isEmpty)
+        #expect(consumableStore.loadAll().isEmpty)
     }
 
     // MARK: - Helpers

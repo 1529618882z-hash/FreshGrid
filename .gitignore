@@ -17,3 +17,10 @@ build/
 *.xcconfig.local
 .env
 .env.*
+.dev.vars
+
+# Web & Cloudflare Worker
+node_modules/
+cloud/.wrangler/
+cloud/public/
+web/dist/

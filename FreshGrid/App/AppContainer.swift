@@ -25,6 +25,8 @@ final class AppContainer {
     let openFoodFacts: any OpenFoodFactsServiceProtocol
     let cutoutService: any CutoutServiceProtocol
     let mediaStore: MediaFileStore
+    let cloudSyncConfigStore: CloudSyncConfigStore
+    let cloudSyncEngine: CloudSyncEngine
 
     let shelfLifeRules: [ShelfLifeRule]
 
@@ -54,6 +56,7 @@ final class AppContainer {
         openFoodFacts: (any OpenFoodFactsServiceProtocol)? = nil,
         cutoutService: any CutoutServiceProtocol = VisionCutoutService(),
         mediaStore: MediaFileStore = .shared,
+        cloudSyncConfigStore: CloudSyncConfigStore = CloudSyncConfigStore(),
         bundle: Bundle = .main
     ) {
         self.modelContainer = modelContainer
@@ -87,7 +90,20 @@ final class AppContainer {
         self.openFoodFacts = openFoodFacts ?? multiSource
         self.cutoutService = cutoutService
         self.mediaStore = mediaStore
+        self.cloudSyncConfigStore = cloudSyncConfigStore
+        self.cloudSyncEngine = CloudSyncEngine(
+            modelContainer: modelContainer,
+            configStore: cloudSyncConfigStore,
+            mediaStore: mediaStore,
+            consumableStore: consumableStore,
+            aliasStore: aliasStore,
+            recipeFolderStore: recipeFolderStore
+        )
         self.shelfLifeRules = SeedResourceLoader.loadShelfLifeRules(bundle: bundle)
+
+        self.cloudSyncEngine.onRemoteApplied = { [weak self] in
+            self?.refreshAfterRemoteSync()
+        }
 
         if let profile = try? self.settings.fetchOrCreateSettings() {
             self.selectedTab = profile.defaultLaunchTab.appTab
@@ -96,11 +112,29 @@ final class AppContainer {
 
     func notifyDataChanged() {
         dataRevision &+= 1
+        cloudSyncEngine.onLocalMutation()
+    }
+
+    func refreshAfterRemoteSync() {
+        recipeLibraryTitle = recipeFolderStore.loadLibraryTitle()
+        recipeFolders = recipeFolderStore.loadFolders()
+        consumables = consumableStore.loadAll()
+        let reloadedAliases = aliasStore.loadAll()
+        ActiveIngredientAliasRegistry.set(reloadedAliases)
+        customAliases = reloadedAliases
+        let reloadedTheme = AppThemeColor.loadPersisted()
+        ActiveThemeRegistry.set(reloadedTheme)
+        themeColor = reloadedTheme
+        dataRevision &+= 1
+        syncExpiryNotifications()
+        syncFastingNotifications()
+        syncConsumableNotifications()
     }
 
     func updateThemeColor(_ theme: AppThemeColor) {
         AppThemeColor.savePersisted(theme)
         themeColor = theme
+        cloudSyncEngine.onLocalMutation()
     }
 
     @discardableResult
@@ -299,6 +333,7 @@ final class AppContainer {
 
     func updateRecipeLibraryTitle(_ rawTitle: String) {
         recipeLibraryTitle = recipeFolderStore.saveLibraryTitle(rawTitle)
+        cloudSyncEngine.onLocalMutation()
     }
 
     func syncRecipeFolders(with recipes: [RecipeSnapshot]) {
@@ -313,6 +348,7 @@ final class AppContainer {
         let cleaned = String(rawName.trimmingCharacters(in: .whitespacesAndNewlines).prefix(20))
         guard !cleaned.isEmpty else { return nil }
         recipeFolders = recipeFolderStore.addFolder(cleaned)
+        cloudSyncEngine.onLocalMutation()
         return cleaned
     }
 
@@ -342,6 +378,7 @@ final class AppContainer {
         consumables = list
         consumableStore.saveAll(list)
         syncConsumableNotifications()
+        cloudSyncEngine.onLocalMutation()
     }
 
     func deleteConsumable(id: UUID) {
@@ -350,6 +387,7 @@ final class AppContainer {
         consumables = list
         consumableStore.saveAll(list)
         syncConsumableNotifications()
+        cloudSyncEngine.onLocalMutation()
     }
 
     func markConsumableReplaced(id: UUID, at date: Date = Date()) {
@@ -359,6 +397,7 @@ final class AppContainer {
         consumables = list
         consumableStore.saveAll(list)
         syncConsumableNotifications()
+        cloudSyncEngine.onLocalMutation()
     }
 
     func undoConsumableReplace(id: UUID) {
@@ -368,6 +407,7 @@ final class AppContainer {
             consumables = list
             consumableStore.saveAll(list)
             syncConsumableNotifications()
+            cloudSyncEngine.onLocalMutation()
         }
     }
 

@@ -1,0 +1,226 @@
+@import "tailwindcss";
+
+:root {
+  --app-canvas: #f5f6f4;
+  --app-surface: #ffffff;
+  --app-surface-secondary: #ecefea;
+  --app-border-subtle: rgba(0, 0, 0, 0.06);
+  --app-text-primary: #141714;
+  --app-text-secondary: rgba(20, 23, 20, 0.6);
+  --app-text-tertiary: rgba(20, 23, 20, 0.36);
+
+  --app-accent: #5f7a61;
+  --app-accent-soft: rgba(95, 122, 97, 0.14);
+
+  --status-fresh: #4f8a5b;
+  --status-fresh-soft: rgba(79, 138, 91, 0.14);
+  --status-soon: #c88a1e;
+  --status-soon-soft: rgba(200, 138, 30, 0.14);
+  --status-urgent: #c94a3f;
+  --status-urgent-soft: rgba(201, 74, 63, 0.14);
+
+  --zone-chilled: #4e7fa3;
+  --zone-soft-freeze: #3b8b8c;
+  --zone-frozen: #5c6fa8;
+  --zone-pantry: #9e7b56;
+
+  --glass-bg: rgba(255, 255, 255, 0.78);
+  --glass-border: rgba(255, 255, 255, 0.6);
+  --glass-shadow: 0 8px 28px rgba(15, 23, 15, 0.09);
+
+  --radius-zone: 28px;
+  --radius-secondary: 22px;
+  --radius-compact: 16px;
+  --radius-tile: 14px;
+  --radius-inner: 10px;
+}
+
+:root[data-color-scheme="dark"] {
+  --app-canvas: #0e100e;
+  --app-surface: #181b18;
+  --app-surface-secondary: #232723;
+  --app-border-subtle: rgba(255, 255, 255, 0.09);
+  --app-text-primary: #f2f5f2;
+  --app-text-secondary: rgba(242, 245, 242, 0.62);
+  --app-text-tertiary: rgba(242, 245, 242, 0.36);
+
+  --status-fresh: #74b481;
+  --status-fresh-soft: rgba(116, 180, 129, 0.18);
+  --status-soon: #e4ad45;
+  --status-soon-soft: rgba(228, 173, 69, 0.18);
+  --status-urgent: #e66e63;
+  --status-urgent-soft: rgba(230, 110, 99, 0.18);
+
+  --zone-chilled: #77a9ce;
+  --zone-soft-freeze: #64b5b6;
+  --zone-frozen: #889bd3;
+  --zone-pantry: #c5a27b;
+
+  --glass-bg: rgba(24, 27, 24, 0.88);
+  --glass-border: rgba(255, 255, 255, 0.14);
+  --glass-shadow: 0 10px 32px rgba(0, 0, 0, 0.48);
+}
+
+/* 7 Morandi Themes matching FreshGrid/DesignSystem/ThemeTokens.swift */
+:root[data-theme="sage"] {
+  --app-accent: #5f7a61;
+  --app-accent-soft: rgba(95, 122, 97, 0.14);
+}
+:root[data-theme="sage"][data-color-scheme="dark"] {
+  --app-accent: #84a586;
+  --app-accent-soft: rgba(132, 165, 134, 0.2);
+}
+
+:root[data-theme="celadonBlue"] {
+  --app-accent: #4e6e81;
+  --app-accent-soft: rgba(78, 110, 129, 0.14);
+}
+:root[data-theme="celadonBlue"][data-color-scheme="dark"] {
+  --app-accent: #7ca0b5;
+  --app-accent-soft: rgba(124, 160, 181, 0.2);
+}
+
+:root[data-theme="terracotta"] {
+  --app-accent: #a6634b;
+  --app-accent-soft: rgba(166, 99, 75, 0.14);
+}
+:root[data-theme="terracotta"][data-color-scheme="dark"] {
+  --app-accent: #c8846b;
+  --app-accent-soft: rgba(200, 132, 107, 0.2);
+}
+
+:root[data-theme="oatCamel"] {
+  --app-accent: #8c6f4c;
+  --app-accent-soft: rgba(140, 111, 76, 0.14);
+}
+:root[data-theme="oatCamel"][data-color-scheme="dark"] {
+  --app-accent: #b89972;
+  --app-accent-soft: rgba(184, 153, 114, 0.2);
+}
+
+:root[data-theme="mistPlum"] {
+  --app-accent: #6f5f7d;
+  --app-accent-soft: rgba(111, 95, 125, 0.14);
+}
+:root[data-theme="mistPlum"][data-color-scheme="dark"] {
+  --app-accent: #9786a8;
+  --app-accent-soft: rgba(151, 134, 168, 0.2);
+}
+
+:root[data-theme="roseClay"] {
+  --app-accent: #9c6268;
+  --app-accent-soft: rgba(156, 98, 104, 0.14);
+}
+:root[data-theme="roseClay"][data-color-scheme="dark"] {
+  --app-accent: #be848a;
+  --app-accent-soft: rgba(190, 132, 138, 0.2);
+}
+
+:root[data-theme="graphite"] {
+  --app-accent: #3e4340;
+  --app-accent-soft: rgba(62, 67, 64, 0.14);
+}
+:root[data-theme="graphite"][data-color-scheme="dark"] {
+  --app-accent: #6a736e;
+  --app-accent-soft: rgba(106, 115, 110, 0.2);
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  background-color: var(--app-canvas);
+  color: var(--app-text-primary);
+  font-family:
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "PingFang SC",
+    "Hiragino Sans GB", "Microsoft YaHei UI", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.fg-zone-card {
+  background: var(--app-surface);
+  border: 1px solid var(--app-border-subtle);
+  border-radius: var(--radius-zone);
+  padding: 14px;
+}
+
+.fg-secondary-card {
+  background: var(--app-surface);
+  border: 1px solid var(--app-border-subtle);
+  border-radius: var(--radius-secondary);
+  padding: 14px;
+}
+
+.fg-compact-card {
+  background: var(--app-surface);
+  border: 1px solid var(--app-border-subtle);
+  border-radius: var(--radius-compact);
+  padding: 12px;
+}
+
+.fg-tile {
+  background: var(--app-surface-secondary);
+  border-radius: var(--radius-tile);
+}
+
+.fg-tile-inner {
+  background: var(--app-surface-secondary);
+  border-radius: var(--radius-inner);
+}
+
+.fg-glass {
+  background: var(--glass-bg);
+  backdrop-filter: blur(22px) saturate(1.4);
+  -webkit-backdrop-filter: blur(22px) saturate(1.4);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-shadow);
+}
+
+.fg-btn-accent {
+  background: var(--app-accent);
+  color: #ffffff;
+  border-radius: 9999px;
+  transition: transform 0.14s ease, opacity 0.14s ease;
+}
+.fg-btn-accent:hover:not(:disabled) {
+  opacity: 0.92;
+}
+.fg-btn-accent:active:not(:disabled) {
+  transform: scale(0.97);
+}
+.fg-btn-accent:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.fg-btn-soft {
+  background: var(--app-accent-soft);
+  color: var(--app-accent);
+  border-radius: 9999px;
+  transition: transform 0.14s ease, opacity 0.14s ease;
+}
+
+.fg-btn-surface {
+  background: var(--app-surface-secondary);
+  color: var(--app-text-primary);
+  border-radius: 9999px;
+  transition: transform 0.14s ease, opacity 0.14s ease;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
