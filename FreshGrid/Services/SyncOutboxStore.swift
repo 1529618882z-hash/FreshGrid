@@ -85,11 +85,10 @@ final class SyncOutboxStore: Sendable {
     /// coalescing upserts & delete tombstones into the persistent outbox.
     @discardableResult
     func captureLocalDiff(currentItems: [SyncSnapshotItem], nowMs: Int64 = SyncTimestamp.nowMs()) -> Int {
-        var currentMap: [String: SyncSnapshotItem] = [:]
-        currentMap.reserveCapacity(currentItems.count)
-        for item in currentItems {
-            currentMap[item.compoundKey] = item
-        }
+        let currentMap: [String: SyncSnapshotItem] = Dictionary(
+            currentItems.map { ($0.compoundKey, $0) },
+            uniquingKeysWith: { _, latest in latest }
+        )
 
         let (enqueued, snapshotToSave): (Int, SyncOutboxState?) = stateLock.withLock { state in
             var count = 0
