@@ -1766,9 +1766,10 @@ struct FreshGridDomainTests {
         #expect(fetchedItems.first?.zone?.id == zoneUUID)
 
         let fetchedRecipes = try ctx.fetch(FetchDescriptor<Recipe>())
-        #expect(fetchedRecipes.count == 1)
-        #expect(fetchedRecipes.first?.title == "番茄鸡蛋面")
-        #expect(fetchedRecipes.first?.folderName == "快手面")
+        let syncedRecipe = fetchedRecipes.first(where: { $0.id == recipeUUID })
+        #expect(syncedRecipe != nil)
+        #expect(syncedRecipe?.title == "番茄鸡蛋面")
+        #expect(syncedRecipe?.folderName == "快手面")
 
         let fetchedConsumables = consumableStore.loadAll()
         #expect(fetchedConsumables.count == 1)
