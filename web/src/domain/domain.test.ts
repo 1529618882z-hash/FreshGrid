@@ -15,6 +15,13 @@ import {
   prepareInventory,
 } from "./recipeMatcher";
 import { urgencyForExpiry } from "./shelfLifeCalculator";
+import {
+  calculateStapleNutrition,
+  DEFAULT_STAPLE_PRESET,
+  formatStapleMealTitle,
+  STAPLE_FOOD_PRESETS,
+  suggestedStapleGrams,
+} from "./stapleFoodCatalog";
 import type { InventoryItem, RecipeRecord } from "./types";
 
 function makeItem(name: string, overrides: Partial<InventoryItem> = {}): InventoryItem {
@@ -221,5 +228,31 @@ describe("FreshGrid Web Domain Engines (1:1 parity with Swift)", () => {
     expect(urgencyForExpiry(today + 86400_000, today)).toBe("urgent");
     expect(urgencyForExpiry(today + 3 * 86400_000, today)).toBe("soon");
     expect(urgencyForExpiry(today + 5 * 86400_000, today)).toBe("fresh");
+  });
+
+  it("scales custom-weight rice and staple nutrition accurately and formats titles", () => {
+    const rice = DEFAULT_STAPLE_PRESET;
+    expect(rice.id).toBe("cooked_white_rice");
+
+    const bowl = calculateStapleNutrition(rice, 150);
+    expect(bowl.kcal).toBe(174);
+    expect(bowl.proteinG).toBe(3.9);
+    expect(bowl.carbsG).toBe(38.9);
+    expect(bowl.fatG).toBe(0.5);
+    expect(formatStapleMealTitle(rice.name, 150)).toBe("熟白米饭 150g");
+    expect(formatStapleMealTitle(rice.name, 125.5)).toBe("熟白米饭 125.5g");
+
+    const zero = calculateStapleNutrition(rice, -50);
+    expect(zero.kcal).toBe(0);
+    expect(zero.carbsG).toBe(0);
+
+    const rawRice = STAPLE_FOOD_PRESETS.find((p) => p.id === "raw_white_rice")!;
+    const raw75 = calculateStapleNutrition(rawRice, 75);
+    expect(raw75.kcal).toBe(259.5);
+    expect(raw75.carbsG).toBe(57.8);
+
+    expect(suggestedStapleGrams(rice, 232)).toBe(200);
+    expect(suggestedStapleGrams(rice, 20)).toBeNull();
+    expect(suggestedStapleGrams(rice, 1200)).toBe(400);
   });
 });

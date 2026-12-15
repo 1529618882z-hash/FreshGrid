@@ -1792,6 +1792,37 @@ struct FreshGridDomainTests {
         #expect(consumableStore.loadAll().isEmpty)
     }
 
+    // MARK: - StapleFoodCatalog
+
+    @Test func stapleFoodCatalogScalesCustomWeightAndSuggestsBudgetGrams() {
+        let rice = StapleFoodCatalog.defaultPreset
+        #expect(rice.id == "cooked_white_rice")
+
+        let bowl = rice.nutrition(forGrams: 150)
+        #expect(abs(bowl.kcal - 174.0) < 0.01)
+        #expect(abs(bowl.proteinG - 3.9) < 0.01)
+        #expect(abs(bowl.carbsG - 38.9) < 0.01)
+        #expect(abs(bowl.fatG - 0.5) < 0.01)
+        #expect(rice.formattedTitle(forGrams: 150) == "熟白米饭 150g")
+        #expect(rice.formattedTitle(forGrams: 125.5) == "熟白米饭 125.5g")
+
+        let clampedZero = rice.nutrition(forGrams: -50)
+        #expect(clampedZero.kcal == 0)
+        #expect(clampedZero.carbsG == 0)
+
+        let rawRice = StapleFoodCatalog.preset(id: "raw_white_rice")
+        #expect(rawRice != nil)
+        if let rawRice {
+            let raw75 = rawRice.nutrition(forGrams: 75)
+            #expect(abs(raw75.kcal - 259.5) < 0.01)
+            #expect(abs(raw75.carbsG - 57.8) < 0.01)
+        }
+
+        #expect(StapleFoodCatalog.suggestedGrams(for: rice, targetKcal: 232) == 200)
+        #expect(StapleFoodCatalog.suggestedGrams(for: rice, targetKcal: 20) == nil)
+        #expect(StapleFoodCatalog.suggestedGrams(for: rice, targetKcal: 1200) == 400)
+    }
+
     // MARK: - Helpers
 
     private func makeSnapshot(name: String, daysLeft: Int, urgency: ExpiryUrgency) -> InventoryItemSnapshot {

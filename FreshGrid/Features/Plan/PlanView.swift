@@ -1,9 +1,18 @@
 import SwiftUI
 
+private enum AssignMealMode: Int, Hashable, Sendable {
+    case recipe = 0
+    case staple = 1
+    case custom = 2
+}
+
 private struct AssignSlotTarget: Identifiable {
     let id = UUID()
     let slot: MealSlot
     let replacingEntryId: UUID?
+    let initialMode: AssignMealMode
+    let defaultMarkCompleted: Bool
+    let remainingSlotKcal: Double
 }
 
 private struct AdjustDeductionTarget: Identifiable {
@@ -135,8 +144,11 @@ struct PlanView: View {
                         dateKey: dateKey,
                         slot: target.slot,
                         replacingEntryId: target.replacingEntryId,
+                        initialMode: target.initialMode,
+                        defaultMarkCompleted: target.defaultMarkCompleted,
                         recipes: allRecipes,
-                        suggestedKcal: slotBudgets.first(where: { $0.slot == target.slot })?.allocatedBudget.kcal ?? 450
+                        suggestedKcal: slotBudgets.first(where: { $0.slot == target.slot })?.allocatedBudget.kcal ?? 450,
+                        remainingSlotKcal: target.remainingSlotKcal
                     ) { outcome in
                         reload()
                         if let outcome {
@@ -206,6 +218,14 @@ struct PlanView: View {
                 let isSkipped = !rows.isEmpty && rows.allSatisfy(\.isSkipped)
                 let assigned = rows.filter(\.hasAssignedMeal)
                 let budget = budgets.first(where: { $0.slot == slot })
+                let hasCompleted = assigned.contains(where: \.isCompleted)
+                let allDone = !assigned.isEmpty && assigned.allSatisfy(\.isCompleted)
+                let uncompletedAssignedKcal = assigned
+                    .filter { !$0.isCompleted }
+                    .reduce(0) { $0 + $1.kcal }
+                let remainingSlotKcal = (!assigned.isEmpty && !allDone)
+                    ? max(0, (budget?.allocatedBudget.kcal ?? 0) - uncompletedAssignedKcal)
+                    : 0
 
                 MealSlotGroupCard(
                     slot: slot,
@@ -216,13 +236,34 @@ struct PlanView: View {
                         handleToggleSkip(slot: slot, currentlySkipped: isSkipped)
                     },
                     onAddMeal: {
-                        assignTarget = AssignSlotTarget(slot: slot, replacingEntryId: nil)
+                        assignTarget = AssignSlotTarget(
+                            slot: slot,
+                            replacingEntryId: nil,
+                            initialMode: .recipe,
+                            defaultMarkCompleted: hasCompleted,
+                            remainingSlotKcal: remainingSlotKcal
+                        )
+                    },
+                    onAddStaple: {
+                        assignTarget = AssignSlotTarget(
+                            slot: slot,
+                            replacingEntryId: nil,
+                            initialMode: .staple,
+                            defaultMarkCompleted: hasCompleted,
+                            remainingSlotKcal: remainingSlotKcal
+                        )
                     },
                     onToggleComplete: handleToggleComplete,
                     onCompleteWithoutDeduction: handleCompleteWithoutDeduction,
                     onAdjustDeduction: openAdjustDeduction,
                     onReplaceMeal: { entry in
-                        assignTarget = AssignSlotTarget(slot: slot, replacingEntryId: entry.id)
+                        assignTarget = AssignSlotTarget(
+                            slot: slot,
+                            replacingEntryId: entry.id,
+                            initialMode: .recipe,
+                            defaultMarkCompleted: entry.isCompleted,
+                            remainingSlotKcal: remainingSlotKcal
+                        )
                     },
                     onRemoveMeal: handleRemoveMeal,
                     onOpenRecipe: openRecipeDetail
@@ -625,6 +666,7 @@ private struct MealSlotGroupCard: View {
     let budget: MealSlotBudget?
     let onToggleSkip: () -> Void
     let onAddMeal: () -> Void
+    let onAddStaple: () -> Void
     let onToggleComplete: (MealPlanEntry) -> Void
     let onCompleteWithoutDeduction: (MealPlanEntry) -> Void
     let onAdjustDeduction: (MealPlanEntry) -> Void
@@ -661,51 +703,71 @@ private struct MealSlotGroupCard: View {
     }
 
     private var headerRow: some View {
-        HStack(spacing: 8) {
+        HStack(alignment: .center, spacing: 8) {
             Image(systemName: slot.iconName)
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(isSkipped ? Color.secondary : Color.appAccent)
                 .frame(width: 24)
 
-            Text(slot.title)
-                .font(.headline.weight(.semibold))
-                .foregroundStyle(isSkipped ? .secondary : .primary)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(slot.title)
+                        .font(.headline.weight(.semibold))
+                        .foregroundStyle(isSkipped ? .secondary : .primary)
 
-            if isSkipped {
-                Text("已跳过")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 2)
-                    .background(Color.appSurfaceSecondary, in: Capsule())
-            } else if assignedEntries.count > 1 {
-                Text("\(assignedEntries.count) 道 · \(Int(slotTotalKcal.rounded())) kcal")
-                    .font(.caption.weight(.medium))
-                    .monospacedDigit()
-                    .foregroundStyle(allCompleted ? Color.secondary : Color.appAccent)
-            } else if let allocated = budget?.allocatedBudget, !allCompleted {
-                Text("建议 \(Int(allocated.kcal.rounded())) kcal")
-                    .font(.caption.weight(.medium))
-                    .monospacedDigit()
-                    .contentTransition(.numericText())
-                    .foregroundStyle(Color.appAccent)
+                    if isSkipped {
+                        Text("已跳过")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(Color.appSurfaceSecondary, in: Capsule())
+                    }
+                }
+
+                if !isSkipped {
+                    if assignedEntries.count > 1 {
+                        Text("\(assignedEntries.count) 道 · \(Int(slotTotalKcal.rounded())) kcal")
+                            .font(.caption.weight(.medium))
+                            .monospacedDigit()
+                            .foregroundStyle(allCompleted ? Color.secondary : Color.appAccent)
+                    } else if let allocated = budget?.allocatedBudget, !allCompleted {
+                        Text("建议 \(Int(allocated.kcal.rounded())) kcal")
+                            .font(.caption.weight(.medium))
+                            .monospacedDigit()
+                            .contentTransition(.numericText())
+                            .foregroundStyle(Color.appAccent)
+                    }
+                }
             }
 
             Spacer(minLength: 4)
 
-            if !isSkipped && !assignedEntries.isEmpty {
-                Button(action: onAddMeal) {
-                    Label("加菜", systemImage: "plus")
+            if !isSkipped {
+                Button(action: onAddStaple) {
+                    Label("主食", systemImage: "plus")
                         .font(.caption2.weight(.semibold))
-                        .foregroundStyle(Color.appAccent)
+                        .foregroundStyle(.primary)
                         .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(Color.appAccentSoft, in: Capsule())
+                        .padding(.vertical, 5)
+                        .background(Color.appSurfaceSecondary, in: Capsule())
                 }
                 .buttonStyle(.plain)
+
+                if !assignedEntries.isEmpty {
+                    Button(action: onAddMeal) {
+                        Label("加菜", systemImage: "plus")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(Color.appAccent)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .background(Color.appAccentSoft, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
             }
 
-            Button(isSkipped ? "恢复此餐" : "跳过此餐", action: onToggleSkip)
+            Button(isSkipped ? "恢复此餐" : "跳过", action: onToggleSkip)
                 .font(.caption.weight(.medium))
                 .foregroundStyle(isSkipped ? Color.appAccent : Color.secondary)
                 .buttonStyle(.plain)
@@ -713,7 +775,7 @@ private struct MealSlotGroupCard: View {
     }
 
     private var emptySlotTile: some View {
-        HStack {
+        VStack(alignment: .leading, spacing: 8) {
             if let allocated = budget?.allocatedBudget, allocated.kcal > 0 {
                 Text("预算：蛋 \(Int(allocated.proteinG.rounded()))g · 碳 \(Int(allocated.carbsG.rounded()))g · 脂 \(Int(allocated.fatG.rounded()))g")
                     .font(.caption)
@@ -725,16 +787,29 @@ private struct MealSlotGroupCard: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            Spacer()
-            Button(action: onAddMeal) {
-                Label("安排", systemImage: "plus")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(Color.appAccent)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(Color.appAccentSoft, in: Capsule())
+            HStack(spacing: 8) {
+                Button(action: onAddMeal) {
+                    Label("安排菜谱", systemImage: "plus")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color.appAccent)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(Color.appAccentSoft, in: Capsule())
+                }
+                .buttonStyle(.plain)
+
+                Button(action: onAddStaple) {
+                    Label("加米饭/主食", systemImage: "plus")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(Color.appSurface, in: Capsule())
+                }
+                .buttonStyle(.plain)
+
+                Spacer(minLength: 0)
             }
-            .buttonStyle(.plain)
         }
         .padding(10)
         .appConcentricTile(minimumRadius: 12)
@@ -844,19 +919,46 @@ private struct AssignMealSheet: View {
     let replacingEntryId: UUID?
     let recipes: [Recipe]
     let suggestedKcal: Double
+    let remainingSlotKcal: Double
     let onSaved: (MealSyncOutcome?) -> Void
 
-    @State private var mode: Int = 0
+    @State private var mode: AssignMealMode
     @State private var searchText: String = ""
     @State private var servings: Double = 1.0
+
+    @State private var selectedStapleCategory: StapleFoodCategory? = nil
+    @State private var selectedStaple: StapleFoodPreset = StapleFoodCatalog.defaultPreset
+    @State private var stapleGramsText: String = String(Int(StapleFoodCatalog.defaultPreset.defaultGrams))
 
     @State private var customTitle: String = ""
     @State private var customKcal: String = ""
     @State private var customProtein: String = ""
     @State private var customCarbs: String = ""
     @State private var customFat: String = ""
-    @State private var markCompleted: Bool = false
+    @State private var markCompleted: Bool
     @State private var deductInventory: Bool = true
+
+    init(
+        dateKey: String,
+        slot: MealSlot,
+        replacingEntryId: UUID?,
+        initialMode: AssignMealMode = .recipe,
+        defaultMarkCompleted: Bool = false,
+        recipes: [Recipe],
+        suggestedKcal: Double,
+        remainingSlotKcal: Double = 0,
+        onSaved: @escaping (MealSyncOutcome?) -> Void
+    ) {
+        self.dateKey = dateKey
+        self.slot = slot
+        self.replacingEntryId = replacingEntryId
+        self.recipes = recipes
+        self.suggestedKcal = suggestedKcal
+        self.remainingSlotKcal = remainingSlotKcal
+        self.onSaved = onSaved
+        _mode = State(initialValue: initialMode)
+        _markCompleted = State(initialValue: defaultMarkCompleted)
+    }
 
     private var filteredRecipes: [Recipe] {
         let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -874,20 +976,48 @@ private struct AssignMealSheet: View {
         }
     }
 
+    private var filteredStaples: [StapleFoodPreset] {
+        guard let category = selectedStapleCategory else {
+            return StapleFoodCatalog.presets
+        }
+        return StapleFoodCatalog.presets.filter { $0.category == category }
+    }
+
+    private var parsedStapleGrams: Double {
+        let normalized = stapleGramsText
+            .replacingOccurrences(of: "，", with: ".")
+            .replacingOccurrences(of: ",", with: ".")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let value = Double(normalized), value.isFinite, value > 0 else { return 0 }
+        return min(value, 2000)
+    }
+
+    private var computedStapleNutrition: NutritionSnapshot {
+        selectedStaple.nutrition(forGrams: parsedStapleGrams)
+    }
+
+    private var budgetSuggestedGrams: Double? {
+        StapleFoodCatalog.suggestedGrams(for: selectedStaple, targetKcal: remainingSlotKcal)
+    }
+
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
                 Picker("方式", selection: $mode) {
-                    Text("从食谱选择").tag(0)
-                    Text("自定义快记").tag(1)
+                    Text("从食谱选").tag(AssignMealMode.recipe)
+                    Text("米饭/主食").tag(AssignMealMode.staple)
+                    Text("自定义快记").tag(AssignMealMode.custom)
                 }
                 .pickerStyle(.segmented)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
 
-                if mode == 0 {
+                switch mode {
+                case .recipe:
                     recipePickerList
-                } else {
+                case .staple:
+                    stapleQuickForm
+                case .custom:
                     customMealForm
                 }
             }
@@ -897,7 +1027,13 @@ private struct AssignMealSheet: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消") { dismiss() }
                 }
-                if mode == 1 {
+                if mode == .staple {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("加入") { saveStapleMeal() }
+                            .fontWeight(.semibold)
+                            .disabled(parsedStapleGrams <= 0)
+                    }
+                } else if mode == .custom {
                     ToolbarItem(placement: .confirmationAction) {
                         Button("保存") { saveCustomMeal() }
                             .fontWeight(.semibold)
@@ -906,6 +1042,257 @@ private struct AssignMealSheet: View {
                 }
             }
         }
+    }
+
+    private var stapleQuickForm: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                // Live preview & weight control card
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(alignment: .firstTextBaseline) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(selectedStaple.formattedTitle(forGrams: parsedStapleGrams))
+                                .font(.headline.weight(.bold))
+                            Text("\(selectedStaple.subtitle) · 每100g \(Int(selectedStaple.kcalPer100g.rounded())) kcal")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Text("\(Int(computedStapleNutrition.kcal.rounded())) kcal")
+                            .font(.title3.weight(.bold))
+                            .monospacedDigit()
+                            .contentTransition(.numericText())
+                            .foregroundStyle(Color.appAccent)
+                    }
+
+                    // Custom gram input + +/- adjusters
+                    HStack(spacing: 8) {
+                        stapleStepButton("-50") { adjustStapleGrams(by: -50) }
+                        stapleStepButton("-10") { adjustStapleGrams(by: -10) }
+
+                        HStack(spacing: 4) {
+                            TextField("克数", text: $stapleGramsText)
+                                .keyboardType(.decimalPad)
+                                .multilineTextAlignment(.center)
+                                .font(.headline.weight(.bold))
+                                .monospacedDigit()
+                            Text("g")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .background(Color.appSurfaceSecondary, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                        stapleStepButton("+10") { adjustStapleGrams(by: 10) }
+                        stapleStepButton("+50") { adjustStapleGrams(by: 50) }
+                    }
+
+                    // Quick portion chips
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(selectedStaple.quickGrams, id: \.self) { grams in
+                                let isSelected = abs(parsedStapleGrams - grams) < 0.01
+                                Button {
+                                    stapleGramsText = String(Int(grams))
+                                } label: {
+                                    Text("\(Int(grams))g")
+                                        .font(.caption.weight(.semibold))
+                                        .monospacedDigit()
+                                        .foregroundStyle(isSelected ? Color.white : Color.primary)
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 6)
+                                        .background(
+                                            isSelected ? Color.appAccent : Color.appSurfaceSecondary,
+                                            in: Capsule()
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                            }
+
+                            if let suggested = budgetSuggestedGrams {
+                                Button {
+                                    stapleGramsText = String(Int(suggested))
+                                } label: {
+                                    Text("补齐本餐余量 \(Int(suggested))g")
+                                        .font(.caption.weight(.semibold))
+                                        .monospacedDigit()
+                                        .foregroundStyle(Color.appAccent)
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 6)
+                                        .background(Color.appAccentSoft, in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+
+                    // 3 Macro summary chips
+                    HStack(spacing: 8) {
+                        stapleMacroPill(title: "蛋白质", value: computedStapleNutrition.proteinG, tint: .appAccent)
+                        stapleMacroPill(title: "碳水", value: computedStapleNutrition.carbsG, tint: .zoneChilledTint)
+                        stapleMacroPill(title: "脂肪", value: computedStapleNutrition.fatG, tint: .statusSoon)
+                    }
+
+                    Toggle("直接标记已食用", isOn: $markCompleted)
+                        .tint(Color.appAccent)
+                        .font(.subheadline.weight(.medium))
+
+                    Button {
+                        saveStapleMeal()
+                    } label: {
+                        Text(replacingEntryId == nil
+                             ? "加入\(slot.title) · \(selectedStaple.formattedTitle(forGrams: parsedStapleGrams))"
+                             : "更换为 \(selectedStaple.formattedTitle(forGrams: parsedStapleGrams))")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                            .background(
+                                parsedStapleGrams > 0 ? Color.appAccent : Color.secondary.opacity(0.35),
+                                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(parsedStapleGrams <= 0)
+                }
+                .appContentCard(cornerRadius: AppRadius.secondaryCard, padding: 14)
+
+                // Category filter chips
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        stapleCategoryChip(title: "全部主食", selected: selectedStapleCategory == nil) {
+                            selectedStapleCategory = nil
+                        }
+                        ForEach(StapleFoodCategory.allCases) { category in
+                            stapleCategoryChip(title: category.title, selected: selectedStapleCategory == category) {
+                                selectedStapleCategory = category
+                            }
+                        }
+                    }
+                }
+
+                // Preset 2-column grid
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                    ForEach(filteredStaples) { preset in
+                        let isSelected = preset.id == selectedStaple.id
+                        Button {
+                            selectedStaple = preset
+                            stapleGramsText = String(Int(preset.defaultGrams))
+                        } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack {
+                                    Text(preset.name)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(.primary)
+                                        .lineLimit(1)
+                                    Spacer(minLength: 4)
+                                    if isSelected {
+                                        Image(systemName: "checkmark.circle.fill")
+                                            .font(.caption)
+                                            .foregroundStyle(Color.appAccent)
+                                    }
+                                }
+                                Text(preset.subtitle)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                Text("\(Int(preset.kcalPer100g.rounded())) kcal · 碳 \(formatOneDecimal(preset.carbsPer100g))g / 100g")
+                                    .font(.caption2.weight(.medium))
+                                    .monospacedDigit()
+                                    .foregroundStyle(isSelected ? Color.appAccent : Color.secondary)
+                                    .lineLimit(1)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(11)
+                            .background(
+                                isSelected ? Color.appAccentSoft : Color.appSurface,
+                                in: RoundedRectangle(cornerRadius: AppRadius.compactCard, style: .continuous)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: AppRadius.compactCard, style: .continuous)
+                                    .strokeBorder(isSelected ? Color.appAccent : Color.appBorderSubtle, lineWidth: isSelected ? 1.5 : 1)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 4)
+            .padding(.bottom, 24)
+        }
+        .background(Color.appCanvas)
+        .scrollDismissesKeyboard(.interactively)
+    }
+
+    private func stapleStepButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .monospacedDigit()
+                .foregroundStyle(.primary)
+                .frame(minWidth: 38)
+                .padding(.vertical, 9)
+                .background(Color.appSurfaceSecondary, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func stapleMacroPill(title: String, value: Double, tint: Color) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            Text("\(formatOneDecimal(value))g")
+                .font(.subheadline.weight(.bold))
+                .monospacedDigit()
+                .foregroundStyle(tint)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(Color.appSurfaceSecondary, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    private func stapleCategoryChip(title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(selected ? Color.white : Color.secondary)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(selected ? Color.appAccent : Color.appSurface, in: Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func adjustStapleGrams(by delta: Double) {
+        let base = parsedStapleGrams > 0 ? parsedStapleGrams : selectedStaple.defaultGrams
+        let next = min(2000.0, max(10.0, (base + delta).rounded()))
+        stapleGramsText = String(Int(next))
+    }
+
+    private func formatOneDecimal(_ value: Double) -> String {
+        let rounded = (value * 10).rounded() / 10
+        return rounded.truncatingRemainder(dividingBy: 1) == 0 ? String(Int(rounded)) : String(format: "%.1f", rounded)
+    }
+
+    private func saveStapleMeal() {
+        let grams = parsedStapleGrams
+        guard grams > 0 else { return }
+        let nutrition = selectedStaple.nutrition(forGrams: grams)
+        let title = selectedStaple.formattedTitle(forGrams: grams)
+        let outcome = container.assignCustomMealToPlan(
+            dateKey: dateKey,
+            slot: slot,
+            targetEntryId: replacingEntryId,
+            title: title,
+            nutrition: nutrition,
+            markCompleted: markCompleted
+        )
+        onSaved(outcome)
+        dismiss()
     }
 
     private var recipePickerList: some View {

@@ -25,6 +25,17 @@ import {
   suggestedSkippedSlots,
 } from "../../domain/nutritionBudgetCalculator";
 import {
+  calculateStapleNutrition,
+  DEFAULT_STAPLE_PRESET,
+  formatStapleMealTitle,
+  STAPLE_CATEGORIES_ORDER,
+  STAPLE_CATEGORY_META,
+  STAPLE_FOOD_PRESETS,
+  StapleFoodCategory,
+  StapleFoodPreset,
+  suggestedStapleGrams,
+} from "../../domain/stapleFoodCatalog";
+import {
   addNutrition,
   dateKeyForDate,
   MEAL_SLOT_META,
@@ -65,8 +76,12 @@ export function PlanView() {
   const [dateKey, setDateKey] = useState(dateKeyForDate());
   const [goalSheetOpen, setGoalSheetOpen] = useState(false);
   const [pickerSlot, setPickerSlot] = useState<MealSlot | null>(null);
-  const [pickerMode, setPickerMode] = useState<"recipe" | "custom">("recipe");
+  const [pickerMode, setPickerMode] = useState<"recipe" | "staple" | "custom">("recipe");
   const [pickerSearch, setPickerSearch] = useState("");
+  const [stapleCategory, setStapleCategory] = useState<StapleFoodCategory | "all">("all");
+  const [selectedStaple, setSelectedStaple] = useState<StapleFoodPreset>(DEFAULT_STAPLE_PRESET);
+  const [stapleGramsText, setStapleGramsText] = useState(String(DEFAULT_STAPLE_PRESET.defaultGrams));
+  const [stapleMarkCompleted, setStapleMarkCompleted] = useState(false);
   const [customTitle, setCustomTitle] = useState("");
   const [customKcal, setCustomKcal] = useState("400");
   const [customP, setCustomP] = useState("25");
@@ -173,6 +188,59 @@ export function PlanView() {
     if (!q) return data.recipes;
     return data.recipes.filter((r) => r.title.toLowerCase().includes(q));
   }, [data.recipes, pickerSearch]);
+
+  const filteredStaples = useMemo(() => {
+    if (stapleCategory === "all") return STAPLE_FOOD_PRESETS;
+    return STAPLE_FOOD_PRESETS.filter((p) => p.category === stapleCategory);
+  }, [stapleCategory]);
+
+  const parsedStapleGrams = useMemo(() => {
+    const normalized = stapleGramsText.replace(/，|,/g, ".").trim();
+    const num = Number(normalized);
+    if (!Number.isFinite(num) || num <= 0) return 0;
+    return Math.min(2000, num);
+  }, [stapleGramsText]);
+
+  const computedStapleNutrition = useMemo(
+    () => calculateStapleNutrition(selectedStaple, parsedStapleGrams),
+    [selectedStaple, parsedStapleGrams],
+  );
+
+  const openSlotPicker = (slot: MealSlot, mode: "recipe" | "staple" | "custom") => {
+    const list = slotEntriesMap.get(slot) ?? [];
+    const content = list.filter((e) => Boolean(e.recipeId || e.customTitle));
+    const hasCompleted = content.some((e) => e.isCompleted);
+    setPickerSlot(slot);
+    setPickerMode(mode);
+    setPickerSearch("");
+    setStapleMarkCompleted(hasCompleted);
+  };
+
+  const pickerSlotRemainingKcal = useMemo(() => {
+    if (!pickerSlot) return 0;
+    const list = slotEntriesMap.get(pickerSlot) ?? [];
+    const content = list.filter((e) => Boolean(e.recipeId || e.customTitle));
+    const allDone = content.length > 0 && content.every((e) => e.isCompleted);
+    if (content.length === 0 || allDone) return 0;
+    const uncompletedKcal = content
+      .filter((e) => !e.isCompleted)
+      .reduce((sum, e) => sum + e.kcal, 0);
+    const budget = budgets.find((b) => b.slot === pickerSlot);
+    return Math.max(0, (budget?.allocatedBudget.kcal ?? 0) - uncompletedKcal);
+  }, [pickerSlot, slotEntriesMap, budgets]);
+
+  const budgetSuggestedGrams = useMemo(
+    () => suggestedStapleGrams(selectedStaple, pickerSlotRemainingKcal),
+    [selectedStaple, pickerSlotRemainingKcal],
+  );
+
+  const adjustStapleGrams = (delta: number) => {
+    const base = parsedStapleGrams > 0 ? parsedStapleGrams : selectedStaple.defaultGrams;
+    const next = Math.min(2000, Math.max(10, Math.round(base + delta)));
+    setStapleGramsText(String(next));
+  };
+
+  const formatOneDec = (v: number) => (v % 1 === 0 ? String(Math.round(v)) : v.toFixed(1));
 
   return (
     <div className="space-y-4">
@@ -386,18 +454,24 @@ export function PlanView() {
                     <span>{isSkipped ? "恢复本餐" : "不吃跳过"}</span>
                   </button>
                   {!isSkipped && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setPickerSlot(slot);
-                        setPickerMode("recipe");
-                        setPickerSearch("");
-                      }}
-                      className="fg-btn-soft inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer"
-                    >
-                      <Plus size={13} />
-                      <span>加菜</span>
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => openSlotPicker(slot, "staple")}
+                        className="fg-btn-surface inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer"
+                      >
+                        <Plus size={12} />
+                        <span>主食</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openSlotPicker(slot, "recipe")}
+                        className="fg-btn-soft inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer"
+                      >
+                        <Plus size={13} />
+                        <span>加菜</span>
+                      </button>
+                    </>
                   )}
                 </div>
               </div>
@@ -407,17 +481,32 @@ export function PlanView() {
                   已标记跳过本餐
                 </div>
               ) : content.length === 0 ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPickerSlot(slot);
-                    setPickerMode("recipe");
-                  }}
-                  className="rounded-[16px] border border-dashed py-5 text-[12px] transition-opacity hover:opacity-80 cursor-pointer"
-                  style={{ borderColor: "var(--app-border-subtle)", color: "var(--app-text-tertiary)" }}
+                <div
+                  className="flex flex-col items-center justify-center gap-2.5 rounded-[16px] border border-dashed px-3 py-4"
+                  style={{ borderColor: "var(--app-border-subtle)" }}
                 >
-                  点击安排菜谱或记录外卖 / 自定义餐食
-                </button>
+                  <span className="text-[12px]" style={{ color: "var(--app-text-tertiary)" }}>
+                    暂未安排餐食，可挑选菜谱或快捷加入主食
+                  </span>
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => openSlotPicker(slot, "recipe")}
+                      className="fg-btn-soft inline-flex items-center gap-1 px-3 py-1.5 text-[12px] font-semibold cursor-pointer"
+                    >
+                      <Plus size={13} />
+                      <span>安排菜谱</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openSlotPicker(slot, "staple")}
+                      className="fg-btn-surface inline-flex items-center gap-1 px-3 py-1.5 text-[12px] font-semibold cursor-pointer"
+                    >
+                      <Plus size={13} />
+                      <span>加米饭 / 主食</span>
+                    </button>
+                  </div>
+                </div>
               ) : (
                 <div className="space-y-2">
                   {content.map((entry) => {
@@ -447,7 +536,7 @@ export function PlanView() {
                               )}
                             </div>
                             <div className="text-[11px] tabular-nums" style={{ color: "var(--app-text-secondary)" }}>
-                              {Math.round(entry.kcal)} kcal · 蛋白 {Math.round(entry.proteinG)}g
+                              {Math.round(entry.kcal)} kcal · 蛋 {Math.round(entry.proteinG)}g · 碳 {Math.round(entry.carbsG)}g · 脂 {Math.round(entry.fatG)}g
                               {entry.inventoryDeducted ? ` · 已扣 ${entry.deductionSnapshot.length} 项库存` : ""}
                             </div>
                           </div>
@@ -486,15 +575,16 @@ export function PlanView() {
         })}
       </div>
 
-      {/* Add Dish / Custom Meal Modal */}
+      {/* Add Dish / Staple / Custom Meal Modal */}
       <ModalSheet
         open={pickerSlot !== null}
         onClose={() => setPickerSlot(null)}
         title={pickerSlot ? `安排${MEAL_SLOT_META[pickerSlot].title}` : "安排餐食"}
         headerRight={
-          <div className="flex gap-1.5">
-            <SelectableCapsuleChip title="从菜谱库选" selected={pickerMode === "recipe"} onClick={() => setPickerMode("recipe")} />
-            <SelectableCapsuleChip title="自定义记录" selected={pickerMode === "custom"} onClick={() => setPickerMode("custom")} />
+          <div className="flex flex-wrap gap-1.5">
+            <SelectableCapsuleChip title="菜谱库" selected={pickerMode === "recipe"} onClick={() => setPickerMode("recipe")} />
+            <SelectableCapsuleChip title="米饭/主食" selected={pickerMode === "staple"} onClick={() => setPickerMode("staple")} />
+            <SelectableCapsuleChip title="自定义" selected={pickerMode === "custom"} onClick={() => setPickerMode("custom")} />
           </div>
         }
       >
@@ -538,6 +628,198 @@ export function PlanView() {
                   </button>
                 </div>
               ))}
+            </div>
+          </div>
+        ) : pickerMode === "staple" ? (
+          <div className="space-y-3.5">
+            {/* Selected staple & custom gram calculator */}
+            <div className="fg-compact-card space-y-3">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="truncate text-[16px] font-bold">
+                    {formatStapleMealTitle(selectedStaple.name, parsedStapleGrams)}
+                  </div>
+                  <div className="text-[11px]" style={{ color: "var(--app-text-secondary)" }}>
+                    {selectedStaple.subtitle} · 每100g {Math.round(selectedStaple.kcalPer100g)} kcal
+                  </div>
+                </div>
+                <div className="shrink-0 text-[20px] font-extrabold tabular-nums" style={{ color: "var(--app-accent)" }}>
+                  {Math.round(computedStapleNutrition.kcal)} <span className="text-[12px] font-semibold">kcal</span>
+                </div>
+              </div>
+
+              {/* Custom gram input + +/- adjusters */}
+              <div className="flex items-center gap-1.5">
+                {[-50, -10].map((d) => (
+                  <button
+                    key={d}
+                    type="button"
+                    onClick={() => adjustStapleGrams(d)}
+                    className="fg-btn-surface shrink-0 px-2.5 py-2 text-[12px] font-bold tabular-nums cursor-pointer"
+                  >
+                    {d}
+                  </button>
+                ))}
+                <div
+                  className="flex min-w-0 flex-1 items-center justify-center gap-1 rounded-[12px] px-3 py-1.5"
+                  style={{ backgroundColor: "var(--app-surface-secondary)" }}
+                >
+                  <input
+                    type="number"
+                    min={1}
+                    max={2000}
+                    step={5}
+                    value={stapleGramsText}
+                    onChange={(e) => setStapleGramsText(e.target.value)}
+                    aria-label="自定义克数"
+                    className="w-full bg-transparent text-center text-[16px] font-extrabold tabular-nums outline-none"
+                  />
+                  <span className="text-[13px] font-semibold" style={{ color: "var(--app-text-secondary)" }}>g</span>
+                </div>
+                {[10, 50].map((d) => (
+                  <button
+                    key={d}
+                    type="button"
+                    onClick={() => adjustStapleGrams(d)}
+                    className="fg-btn-surface shrink-0 px-2.5 py-2 text-[12px] font-bold tabular-nums cursor-pointer"
+                  >
+                    +{d}
+                  </button>
+                ))}
+              </div>
+
+              {/* Quick gram presets + remaining meal budget pill */}
+              <div className="flex flex-wrap gap-1.5">
+                {selectedStaple.quickGrams.map((g) => {
+                  const active = Math.abs(parsedStapleGrams - g) < 0.01;
+                  return (
+                    <button
+                      key={g}
+                      type="button"
+                      onClick={() => setStapleGramsText(String(g))}
+                      className={`rounded-full px-3 py-1 text-[12px] font-semibold tabular-nums transition-colors cursor-pointer ${
+                        active ? "fg-btn-accent" : "fg-btn-surface"
+                      }`}
+                    >
+                      {g}g
+                    </button>
+                  );
+                })}
+                {budgetSuggestedGrams !== null && (
+                  <button
+                    type="button"
+                    onClick={() => setStapleGramsText(String(budgetSuggestedGrams))}
+                    className="fg-btn-soft rounded-full px-3 py-1 text-[12px] font-semibold tabular-nums cursor-pointer"
+                  >
+                    补齐本餐余量 {budgetSuggestedGrams}g
+                  </button>
+                )}
+              </div>
+
+              {/* Live macro metrics */}
+              <div className="grid grid-cols-3 gap-2">
+                {[
+                  { label: "蛋白质", value: computedStapleNutrition.proteinG, color: "var(--app-accent)" },
+                  { label: "碳水", value: computedStapleNutrition.carbsG, color: "var(--zone-chilled)" },
+                  { label: "脂肪", value: computedStapleNutrition.fatG, color: "var(--status-soon)" },
+                ].map((m) => (
+                  <div
+                    key={m.label}
+                    className="rounded-[12px] px-2.5 py-2"
+                    style={{ backgroundColor: "var(--app-surface-secondary)" }}
+                  >
+                    <div className="text-[10px]" style={{ color: "var(--app-text-secondary)" }}>{m.label}</div>
+                    <div className="text-[14px] font-bold tabular-nums" style={{ color: m.color }}>
+                      {formatOneDec(m.value)}g
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <label className="flex items-center justify-between gap-2 text-[13px] font-medium cursor-pointer">
+                <span>直接标记已食用</span>
+                <input
+                  type="checkbox"
+                  checked={stapleMarkCompleted}
+                  onChange={(e) => setStapleMarkCompleted(e.target.checked)}
+                  className="h-4 w-4 accent-[var(--app-accent)] cursor-pointer"
+                />
+              </label>
+
+              <button
+                type="button"
+                disabled={parsedStapleGrams <= 0}
+                onClick={() => {
+                  if (!pickerSlot || parsedStapleGrams <= 0) return;
+                  const res = assignCustomMealToPlan({
+                    dateKey,
+                    slot: pickerSlot,
+                    title: formatStapleMealTitle(selectedStaple.name, parsedStapleGrams),
+                    nutrition: computedStapleNutrition,
+                    markCompleted: stapleMarkCompleted,
+                  });
+                  setToastOutcome(res);
+                  setPickerSlot(null);
+                }}
+                className="fg-btn-accent w-full py-2.5 text-[14px] font-semibold cursor-pointer disabled:opacity-45"
+              >
+                {pickerSlot
+                  ? `加入${MEAL_SLOT_META[pickerSlot].title} · ${formatStapleMealTitle(selectedStaple.name, parsedStapleGrams)}`
+                  : "加入本餐"}
+              </button>
+            </div>
+
+            {/* Staple category filter */}
+            <div className="flex flex-wrap gap-1.5">
+              <SelectableCapsuleChip
+                title="全部主食"
+                selected={stapleCategory === "all"}
+                onClick={() => setStapleCategory("all")}
+              />
+              {STAPLE_CATEGORIES_ORDER.map((cat) => (
+                <SelectableCapsuleChip
+                  key={cat}
+                  title={STAPLE_CATEGORY_META[cat].title}
+                  selected={stapleCategory === cat}
+                  onClick={() => setStapleCategory(cat)}
+                />
+              ))}
+            </div>
+
+            {/* Staple presets grid */}
+            <div className="grid grid-cols-2 gap-2">
+              {filteredStaples.map((preset) => {
+                const isSelected = preset.id === selectedStaple.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedStaple(preset);
+                      setStapleGramsText(String(preset.defaultGrams));
+                    }}
+                    className="rounded-[14px] border p-2.5 text-left transition-colors cursor-pointer"
+                    style={{
+                      backgroundColor: isSelected ? "var(--app-accent-soft)" : "var(--app-surface)",
+                      borderColor: isSelected ? "var(--app-accent)" : "var(--app-border-subtle)",
+                    }}
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="truncate text-[13px] font-bold">{preset.name}</span>
+                      {isSelected && <CheckCircle2 size={14} style={{ color: "var(--app-accent)" }} className="shrink-0" />}
+                    </div>
+                    <div className="mt-0.5 truncate text-[10px]" style={{ color: "var(--app-text-secondary)" }}>
+                      {preset.subtitle}
+                    </div>
+                    <div
+                      className="mt-1 truncate text-[11px] font-semibold tabular-nums"
+                      style={{ color: isSelected ? "var(--app-accent)" : "var(--app-text-secondary)" }}
+                    >
+                      {Math.round(preset.kcalPer100g)} kcal · 碳 {formatOneDec(preset.carbsPer100g)}g / 100g
+                    </div>
+                  </button>
+                );
+              })}
             </div>
           </div>
         ) : (
