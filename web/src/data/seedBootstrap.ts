@@ -149,7 +149,7 @@ export function createDefaultSeedRecipes(now = Date.now()): RecipeRecord[] {
     isFavorite: false,
     cookedCount: 0,
     folderName: "",
-    createdAtMs: now - idx * 1000,
+    createdAtMs: now,
     updatedAtMs: now,
   }));
 }
