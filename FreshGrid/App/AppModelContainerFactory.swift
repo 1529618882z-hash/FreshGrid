@@ -25,7 +25,7 @@ enum AppModelContainerFactory {
             )
             do {
                 let container = try ModelContainer(for: schema, configurations: [config])
-                SeedDataBootstrap.ensureInitialData(in: container.mainContext)
+                SeedDataBootstrap.ensureInitialData(in: container.mainContext, includeSampleRecipes: true)
                 return container
             } catch {
                 fatalError("内存 SwiftData 容器初始化失败: \(error.localizedDescription)")

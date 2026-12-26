@@ -30,6 +30,7 @@ import {
   StorageZone,
   UserProfileSettings,
 } from "../domain/types";
+import { isSeed, rollbackCounts, withoutClearedSeeds } from "../domain/recipeLibrary";
 import { apiClient, SyncChangePayload, SyncChangeRecord, SyncEntityType } from "./apiClient";
 import {
   createDefaultCookware,
@@ -211,11 +212,23 @@ function applyRemoteChangesToData(
         next = { ...next, aliases: upsertById(next.aliases, p as unknown as IngredientAliasRule) };
         break;
       case "app_preferences":
-        next = { ...next, preferences: p as unknown as AppPreferences };
+        next = { ...next, preferences: {
+          ...p as unknown as AppPreferences,
+          seedRecipesClearedAtMs: Math.max(next.preferences.seedRecipesClearedAtMs ?? 0, Number(p.seedRecipesClearedAtMs) || 0) || undefined,
+        } };
         break;
     }
   }
+  next.recipes = withoutClearedSeeds(next.recipes, next.preferences.seedRecipesClearedAtMs);
   return next;
+}
+
+function undoRecipeDeductions(recipes: RecipeRecord[], entries: MealPlanEntry[], now: number, changes: SyncChangePayload[]) {
+  const updates = rollbackCounts(recipes, entries, now);
+  for (const r of updates) {
+    changes.push({ entityType: "recipe", entityId: r.id, op: "upsert", payload: { ...r }, updatedAtMs: now });
+  }
+  return updates.reduce((list, r) => upsertById(list, r), recipes);
 }
 
 function dataToFullUpsertChanges(d: LocalHouseholdData): SyncChangePayload[] {
@@ -380,6 +393,7 @@ export function FreshGridProvider({ children }: { children: React.ReactNode }) {
   const pushTimerRef = useRef<number | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const syncingRef = useRef(false);
+  const syncAgainRef = useRef(false);
 
   // Sync theme color and dark/light attribute onto <html>
   useEffect(() => {
@@ -429,7 +443,10 @@ export function FreshGridProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const flushOutboxAndPull = useCallback(async () => {
-    if (syncingRef.current) return;
+    if (syncingRef.current) {
+      syncAgainRef.current = true;
+      return;
+    }
     syncingRef.current = true;
     setSyncState("syncing");
     setSyncError(null);
@@ -438,7 +455,9 @@ export function FreshGridProvider({ children }: { children: React.ReactNode }) {
       if (outboxRef.current.length > 0) {
         const batch = [...outboxRef.current];
         const res = await apiClient.push(deviceId, batch);
-        outboxRef.current = outboxRef.current.slice(batch.length);
+        // A cleanup may replace an in-flight upsert with a tombstone for the same ID.
+        const sent = new Set(batch);
+        outboxRef.current = outboxRef.current.filter((change) => !sent.has(change));
         persistOutbox();
         if (Object.keys(res.remappedIds).length > 0) {
           // Force full snapshot pull if built-in IDs remapped
@@ -471,21 +490,20 @@ export function FreshGridProvider({ children }: { children: React.ReactNode }) {
       // 2. Pull incremental deltas
       let hasMore = true;
       let cursor = lastSeqRef.current;
-      let merged = dataRef.current;
-      let changed = false;
+      const incoming: SyncChangeRecord[] = [];
 
       while (hasMore) {
         const pulled = await apiClient.pull(cursor, 500);
-        if (pulled.changes.length > 0) {
-          merged = applyRemoteChangesToData(merged, pulled.changes);
-          changed = true;
-        }
+        incoming.push(...pulled.changes);
         cursor = Math.max(cursor, pulled.latestSeq);
         hasMore = pulled.hasMore;
       }
 
-      if (changed) {
-        setData(merged);
+      if (incoming.length) {
+        // Do not overwrite an edit or cleanup made while the request was in flight.
+        const pending = new Set(outboxRef.current.map((c) => c.entityType + ":" + c.entityId));
+        const remote = incoming.filter((c) => !pending.has(c.entityType + ":" + c.entityId));
+        setData((prev) => applyRemoteChangesToData(prev, remote));
       }
       if (cursor !== lastSeqRef.current) {
         setLastServerSeq(cursor);
@@ -502,6 +520,10 @@ export function FreshGridProvider({ children }: { children: React.ReactNode }) {
       setSyncState(navigator.onLine ? "error" : "offline");
     } finally {
       syncingRef.current = false;
+      if (syncAgainRef.current) {
+        syncAgainRef.current = false;
+        void flushOutboxAndPull();
+      }
     }
   }, [deviceId, persistOutbox]);
 
@@ -1342,7 +1364,8 @@ export function FreshGridProvider({ children }: { children: React.ReactNode }) {
         changes.push({ entityType: "meal_plan_entry", entityId: entry.id, op: "delete", updatedAtMs: now, deletedAtMs: now });
       }
 
-      setData((prev) => ({ ...prev, items: nextItems, mealPlans: nextPlans }));
+      const recipes = undoRecipeDeductions(dataRef.current.recipes, [entry], now, changes);
+      setData((prev) => ({ ...prev, items: nextItems, mealPlans: nextPlans, recipes }));
       queueChanges(changes);
       return {
         entryId: null, recipeId: null, dateKey: entry.dateKey, slot: entry.slotRaw, servings: entry.servings,
@@ -1379,8 +1402,13 @@ export function FreshGridProvider({ children }: { children: React.ReactNode }) {
         return updated;
       });
 
-      setData((prev) => ({ ...prev, items: workingItems, mealPlans: nextPlans }));
+      const changes: SyncChangePayload[] = [];
+      const recipes = isSkipped
+        ? undoRecipeDeductions(dataRef.current.recipes, dataRef.current.mealPlans.filter((e) => e.dateKey === dateKey && e.slotRaw === slot), now, changes)
+        : dataRef.current.recipes;
+      setData((prev) => ({ ...prev, items: workingItems, mealPlans: nextPlans, recipes }));
       queueChanges([
+        ...changes,
         ...touchedEntries.map((e) => ({ entityType: "meal_plan_entry" as const, entityId: e.id, op: "upsert" as const, payload: e as unknown as Record<string, unknown>, updatedAtMs: now })),
         ...Array.from(touchedItemsMap.values()).map((i) => ({ entityType: "inventory_item" as const, entityId: i.id, op: "upsert" as const, payload: i as unknown as Record<string, unknown>, updatedAtMs: now })),
       ]);
@@ -1459,7 +1487,8 @@ export function FreshGridProvider({ children }: { children: React.ReactNode }) {
       };
 
       const ensureRecipeInStore = dataRef.current.recipes.some((r) => r.id === opts.recipe.id);
-      const nextRecipes = ensureRecipeInStore ? dataRef.current.recipes : [...dataRef.current.recipes, opts.recipe];
+      const rolledBack = undoRecipeDeductions(dataRef.current.recipes, target ? [target] : [], now, changes);
+      const nextRecipes = ensureRecipeInStore ? rolledBack : [...rolledBack, opts.recipe];
       if (!ensureRecipeInStore) {
         changes.push({ entityType: "recipe", entityId: opts.recipe.id, op: "upsert", payload: opts.recipe as unknown as Record<string, unknown>, updatedAtMs: now });
       }
@@ -1548,7 +1577,8 @@ export function FreshGridProvider({ children }: { children: React.ReactNode }) {
         updatedAtMs: now,
       };
       changes.push({ entityType: "meal_plan_entry", entityId: saved.id, op: "upsert", payload: saved as unknown as Record<string, unknown>, updatedAtMs: now });
-      setData((prev) => ({ ...prev, items: workingItems, mealPlans: upsertById(prev.mealPlans, saved) }));
+      const recipes = undoRecipeDeductions(dataRef.current.recipes, target ? [target] : [], now, changes);
+      setData((prev) => ({ ...prev, items: workingItems, mealPlans: upsertById(prev.mealPlans, saved), recipes }));
       queueChanges(changes);
       return {
         entryId: saved.id, recipeId: null, dateKey: opts.dateKey, slot: opts.slot, servings: 1,
@@ -1652,14 +1682,17 @@ export function FreshGridProvider({ children }: { children: React.ReactNode }) {
         changes.push({ entityType: "meal_plan_entry", entityId: saved.id, op: "upsert", payload: saved as unknown as Record<string, unknown>, updatedAtMs: now });
       }
 
-      const updatedRecipe = { ...opts.recipe, cookedCount: wasDeducted ? opts.recipe.cookedCount : opts.recipe.cookedCount + 1, updatedAtMs: now };
+      const recipes = undoRecipeDeductions(dataRef.current.recipes, existingEntry ? [existingEntry] : [], now, changes);
+      const current = recipes.find((r) => r.id === opts.recipe.id) ?? opts.recipe;
+      const increment = applied.length > 0 || !opts.logToPlan ? 1 : 0;
+      const updatedRecipe = { ...current, cookedCount: current.cookedCount + increment, updatedAtMs: now };
       changes.push({ entityType: "recipe", entityId: updatedRecipe.id, op: "upsert", payload: updatedRecipe as unknown as Record<string, unknown>, updatedAtMs: now });
 
       setData((prev) => ({
         ...prev,
         items: nextItems,
         mealPlans: nextPlans,
-        recipes: upsertById(prev.recipes, updatedRecipe),
+        recipes: upsertById(recipes, updatedRecipe),
         activityLogs: [...prev.activityLogs, ...logs].slice(-300),
       }));
       queueChanges(changes);
@@ -1887,24 +1920,22 @@ export function FreshGridProvider({ children }: { children: React.ReactNode }) {
   }, [deviceId, persistOutbox, refreshServiceConfigs]);
 
   const cleanupWebSeedRecipes = useCallback((): number => {
-    const targets = dataRef.current.recipes.filter(
-      (r) =>
-        r.sourceRaw === "seed" ||
-        r.id.toUpperCase().startsWith("00000000-0000-4000-8200-"),
-    );
-    if (targets.length === 0) return 0;
-    const now = Date.now();
-    const targetIds = new Set(targets.map((r) => r.id));
-    setData((prev) => ({ ...prev, recipes: prev.recipes.filter((r) => !targetIds.has(r.id)) }));
-    queueChanges(
-      targets.map((r) => ({
+    const { recipes, preferences } = dataRef.current;
+    const targets = recipes.filter(isSeed);
+    const now = Math.max(Date.now(), preferences.updatedAtMs + 1);
+    const cutoff = targets.reduce((t, r) => Math.max(t, r.createdAtMs), Math.max(now, preferences.seedRecipesClearedAtMs ?? 0));
+    const updated = { ...preferences, seedRecipesClearedAtMs: cutoff, updatedAtMs: now };
+    setData((prev) => ({ ...prev, preferences: updated, recipes: withoutClearedSeeds(prev.recipes, cutoff) }));
+    queueChanges([
+      { entityType: "app_preferences", entityId: updated.id, op: "upsert", payload: updated, updatedAtMs: now },
+      ...targets.map((r) => ({
         entityType: "recipe" as const,
         entityId: r.id,
         op: "delete" as const,
-        updatedAtMs: Math.max(now, r.updatedAtMs + 1000),
-        deletedAtMs: Math.max(now, r.updatedAtMs + 1000),
+        updatedAtMs: Math.max(now, r.updatedAtMs + 1),
+        deletedAtMs: Math.max(now, r.updatedAtMs + 1),
       })),
-    );
+    ]);
     return targets.length;
   }, [queueChanges]);
 

@@ -1,3 +1,4 @@
+import { isSeed } from "../../domain/recipeLibrary";
 import React, { useEffect, useMemo, useState } from "react";
 import {
   Barcode,
@@ -95,12 +96,7 @@ export function KitchenView() {
   }, [aiSettingsRequestNonce]);
 
   const webSeedRecipeCount = useMemo(
-    () =>
-      data.recipes.filter(
-        (r) =>
-          r.sourceRaw === "seed" ||
-          r.id.toUpperCase().startsWith("00000000-0000-4000-8200-"),
-      ).length,
+    () => data.recipes.filter(isSeed).length,
     [data.recipes],
   );
 
@@ -334,25 +330,25 @@ export function KitchenView() {
           </div>
         </div>
 
-        {webSeedRecipeCount > 0 && (
-          <div
-            className="flex flex-wrap items-center justify-between gap-2 rounded-[14px] px-3.5 py-2.5 text-[12px]"
-            style={{ backgroundColor: "var(--status-soon-soft)", color: "var(--status-soon)" }}
+        <div
+          className="flex flex-wrap items-center justify-between gap-2 rounded-[14px] px-3.5 py-2.5 text-[12px]"
+          style={{ backgroundColor: "var(--status-soon-soft)", color: "var(--status-soon)" }}
+        >
+          <span>{webSeedRecipeCount > 0
+            ? "仅清理内置菜谱，保留自建、导入和 AI 菜谱。"
+            : "手机上还有内置菜谱？同步清理其他设备上的旧副本。"}</span>
+          <button
+            type="button"
+            onClick={() => {
+              const removed = cleanupWebSeedRecipes();
+              setCleanupNotice("本机已移除 " + removed + " 道，其他设备将在新版同步后清理。");
+            }}
+            className="rounded-full px-3 py-1 text-[12px] font-bold text-white cursor-pointer"
+            style={{ backgroundColor: "var(--status-urgent)" }}
           >
-            <span>当前菜谱库共有 {webSeedRecipeCount} 道系统内置精选食谱，点击可一键删除并同步到手机端，你的自建与导入菜谱不受影响。</span>
-            <button
-              type="button"
-              onClick={() => {
-                const removed = cleanupWebSeedRecipes();
-                setCleanupNotice(`已移除 ${removed} 道内置精选食谱，正在自动同步至手机端。`);
-              }}
-              className="rounded-full px-3 py-1 text-[12px] font-bold text-white cursor-pointer"
-              style={{ backgroundColor: "var(--status-urgent)" }}
-            >
-              一键清理 {webSeedRecipeCount} 道内置食谱
-            </button>
-          </div>
-        )}
+            {webSeedRecipeCount > 0 ? "一键清理 " + webSeedRecipeCount + " 道内置菜谱" : "清理其他设备的内置菜谱"}
+          </button>
+        </div>
 
         {cleanupNotice && (
           <div

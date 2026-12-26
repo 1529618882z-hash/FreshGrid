@@ -6,6 +6,18 @@ struct RecipeFolderStore: Sendable {
     private static let libraryTitleKey = "freshgrid.recipe.libraryTitle"
     private static let folderNamesKey = "freshgrid.recipe.folderNames"
 
+    private static let cleanupKey = "freshgrid.recipe.seedRecipesClearedAtMs"
+
+    var seedRecipesClearedAtMs: Int64? {
+        (UserDefaults.standard.object(forKey: Self.cleanupKey) as? NSNumber)?.int64Value
+    }
+
+    func rememberSeedCleanup(_ stamp: Int64) {
+        if stamp > (seedRecipesClearedAtMs ?? 0) {
+            UserDefaults.standard.set(stamp, forKey: Self.cleanupKey)
+        }
+    }
+
     func loadLibraryTitle() -> String {
         let saved = UserDefaults.standard.string(forKey: Self.libraryTitleKey)?
             .trimmingCharacters(in: .whitespacesAndNewlines)

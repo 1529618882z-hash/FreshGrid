@@ -520,6 +520,7 @@ final class CloudSyncEngine {
             id: SyncAppPreferencesDTO.singletonId,
             recipeLibraryTitle: recipeFolderStore.loadLibraryTitle(),
             recipeFolders: recipeFolderStore.loadFolders(),
+            seedRecipesClearedAtMs: recipeFolderStore.seedRecipesClearedAtMs,
             themeColor: AppThemeColor.loadPersisted().rawValue,
             updatedAtMs: SyncTimestamp.nowMs()
         )
@@ -528,6 +529,7 @@ final class CloudSyncEngine {
             id: prefsDTO.id,
             recipeLibraryTitle: prefsDTO.recipeLibraryTitle,
             recipeFolders: prefsDTO.recipeFolders,
+            seedRecipesClearedAtMs: prefsDTO.seedRecipesClearedAtMs,
             themeColor: prefsDTO.themeColor,
             updatedAtMs: 0
         )
@@ -1003,12 +1005,21 @@ final class CloudSyncEngine {
                 guard let dto = try? payload.decodeDTO(SyncAppPreferencesDTO.self) else { continue }
                 _ = recipeFolderStore.saveLibraryTitle(dto.recipeLibraryTitle)
                 recipeFolderStore.saveFolders(dto.recipeFolders)
+                if let cutoff = dto.seedRecipesClearedAtMs {
+                    recipeFolderStore.rememberSeedCleanup(cutoff)
+                }
                 if let theme = AppThemeColor(rawValue: dto.themeColor) {
                     AppThemeColor.savePersisted(theme)
                 }
             }
         }
 
+        // Older phones generated a new UUID on launch. A tombstone alone misses those copies.
+        if let cutoff = recipeFolderStore.seedRecipesClearedAtMs {
+            for recipe in recipesById.values where RecipeLibrary.isClearedSeed(recipe, through: cutoff) {
+                context.delete(recipe)
+            }
+        }
         try? context.save()
         if consumablesDirty {
             consumableStore.saveAll(consumables)

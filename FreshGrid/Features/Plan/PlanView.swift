@@ -34,6 +34,7 @@ struct PlanView: View {
     @State private var profile: UserProfileSettings? = nil
     @State private var entries: [MealPlanEntry] = []
     @State private var allRecipes: [Recipe] = []
+    @State private var extraCounts: [UUID: Int] = [:]
 
     @State private var showGoalSheet = false
     @State private var assignTarget: AssignSlotTarget? = nil
@@ -147,6 +148,7 @@ struct PlanView: View {
                         initialMode: target.initialMode,
                         defaultMarkCompleted: target.defaultMarkCompleted,
                         recipes: allRecipes,
+                        extraCounts: extraCounts,
                         suggestedKcal: slotBudgets.first(where: { $0.slot == target.slot })?.allocatedBudget.kcal ?? 450,
                         remainingSlotKcal: target.remainingSlotKcal
                     ) { outcome in
@@ -656,6 +658,7 @@ struct PlanView: View {
         profile = try? container.settings.fetchOrCreateSettings()
         entries = (try? container.mealPlan.ensureDefaultSlots(for: dateKey)) ?? []
         allRecipes = (try? container.recipe.fetchAll()) ?? []
+        extraCounts = (try? RecipeLibrary.additionalCounts(in: container.modelContainer.mainContext)) ?? [:]
     }
 }
 
@@ -918,6 +921,7 @@ private struct AssignMealSheet: View {
     let slot: MealSlot
     let replacingEntryId: UUID?
     let recipes: [Recipe]
+    let extraCounts: [UUID: Int]
     let suggestedKcal: Double
     let remainingSlotKcal: Double
     let onSaved: (MealSyncOutcome?) -> Void
@@ -945,6 +949,7 @@ private struct AssignMealSheet: View {
         initialMode: AssignMealMode = .recipe,
         defaultMarkCompleted: Bool = false,
         recipes: [Recipe],
+        extraCounts: [UUID: Int],
         suggestedKcal: Double,
         remainingSlotKcal: Double = 0,
         onSaved: @escaping (MealSyncOutcome?) -> Void
@@ -953,6 +958,7 @@ private struct AssignMealSheet: View {
         self.slot = slot
         self.replacingEntryId = replacingEntryId
         self.recipes = recipes
+        self.extraCounts = extraCounts
         self.suggestedKcal = suggestedKcal
         self.remainingSlotKcal = remainingSlotKcal
         self.onSaved = onSaved
@@ -972,7 +978,10 @@ private struct AssignMealSheet: View {
                 })
         }
         return base.sorted {
-            abs($0.perServingKcal - suggestedKcal) < abs($1.perServingKcal - suggestedKcal)
+            let left = $0.cookedCount + (extraCounts[$0.id] ?? 0)
+            let right = $1.cookedCount + (extraCounts[$1.id] ?? 0)
+            if left != right { return left > right }
+            return abs($0.perServingKcal - suggestedKcal) < abs($1.perServingKcal - suggestedKcal)
         }
     }
 

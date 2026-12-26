@@ -1,3 +1,4 @@
+import { cookingCounts, isSeed } from "../../domain/recipeLibrary";
 import React, { useMemo, useState } from "react";
 import {
   Check,
@@ -70,6 +71,7 @@ export function RecommendView() {
     [data.cookware],
   );
 
+  const counts = useMemo(() => cookingCounts(data.recipes, data.mealPlans), [data.recipes, data.mealPlans]);
   const evaluatedList: RecipeMatchResult[] = useMemo(() => {
     const filtered = data.recipes.filter((r) => {
       if (selectedFolder === "__FAV__" && !r.isFavorite) return false;
@@ -105,6 +107,10 @@ export function RecommendView() {
         return evaluateRecipe(recipe, prepared, missingCw);
       })
       .sort((a, b) => {
+        if (!decisionFilter) {
+          const difference = (counts.get(b.recipe.id) ?? 0) - (counts.get(a.recipe.id) ?? 0);
+          if (difference !== 0) return difference;
+        }
         if (decisionFilter?.strategy === "highMatch") {
           if (Math.abs(b.mainMatchRatio - a.mainMatchRatio) > 0.01) return b.mainMatchRatio - a.mainMatchRatio;
         }
@@ -114,15 +120,10 @@ export function RecommendView() {
         if (Math.abs(b.score - a.score) > 0.02) return b.score - a.score;
         return b.recipe.updatedAtMs - a.recipe.updatedAtMs;
       });
-  }, [data.recipes, selectedFolder, quickFilter, decisionFilter, ownedCookware, prepared]);
+  }, [data.recipes, selectedFolder, quickFilter, decisionFilter, ownedCookware, prepared, counts]);
 
   const webSeedCount = useMemo(
-    () =>
-      data.recipes.filter(
-        (r) =>
-          r.sourceRaw === "seed" ||
-          r.id.toUpperCase().startsWith("00000000-0000-4000-8200-"),
-      ).length,
+    () => data.recipes.filter(isSeed).length,
     [data.recipes],
   );
 
@@ -300,7 +301,7 @@ export function RecommendView() {
       <div className="no-scrollbar flex items-center gap-2 overflow-x-auto">
         {(
           [
-            ["all", "全部"],
+            ["all", decisionFilter ? "全部" : "全部 · 常做优先"],
             ["favorite", "仅收藏"],
             ["quick15", "15 分钟快手"],
             ["highProtein", "高蛋白 ≥24g"],
@@ -330,7 +331,7 @@ export function RecommendView() {
           className="flex flex-wrap items-center justify-between gap-2 rounded-[16px] px-4 py-2.5 text-[12px]"
           style={{ backgroundColor: "var(--status-soon-soft)", color: "var(--status-soon)" }}
         >
-          <span>当前共有 {webSeedCount} 道系统内置精选食谱，点击可一键批量删除并同步到手机端，仅保留自建与导入菜谱。</span>
+          <span>仅清理内置菜谱，保留自建、导入和 AI 菜谱。</span>
           <button
             type="button"
             onClick={() => cleanupWebSeedRecipes()}
@@ -434,6 +435,11 @@ export function RecommendView() {
                     </button>
                   </div>
 
+                  {(counts.get(recipe.id) ?? 0) > 0 && (
+                    <div className="text-[12px] font-semibold tabular-nums" style={{ color: "var(--app-accent)" }}>
+                      做过 {counts.get(recipe.id)} 次
+                    </div>
+                  )}
                   {res.expiringMatchedNames.length > 0 && (
                     <div
                       className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold"

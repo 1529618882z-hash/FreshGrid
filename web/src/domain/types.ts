@@ -516,6 +516,7 @@ export interface AppPreferences {
   id: string;
   recipeLibraryTitle: string;
   recipeFolders: string[];
+  seedRecipesClearedAtMs?: number;
   themeColor: AppThemeColor;
   updatedAtMs: number;
 }

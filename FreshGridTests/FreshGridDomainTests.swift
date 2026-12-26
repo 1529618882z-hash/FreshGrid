@@ -1,9 +1,60 @@
 import Foundation
 import SwiftData
+import SwiftUI
 import Testing
 @testable import FreshGrid
 
 struct FreshGridDomainTests {
+
+    @Test @MainActor func clearedRecipesStayDeletedAcrossProductionBootstrap() throws {
+        let container = AppModelContainerFactory.makeContainer(inMemory: true)
+        let context = container.mainContext
+        let samples = try context.fetch(FetchDescriptor<Recipe>())
+        #expect(samples.count == 24)
+        let first = try #require(samples.first)
+        let manual = Recipe(title: first.title, summary: "", source: .manual)
+        let cutoff = SyncTimestamp.toMs(first.createdAt)
+        #expect(RecipeLibrary.isClearedSeed(first, through: cutoff))
+        #expect(!RecipeLibrary.isClearedSeed(first, through: cutoff - 1))
+        #expect(!RecipeLibrary.isClearedSeed(manual, through: cutoff))
+        for recipe in samples { context.delete(recipe) }
+        context.insert(manual)
+        try context.save()
+        SeedDataBootstrap.ensureInitialData(in: context)
+        let remaining = try context.fetch(FetchDescriptor<Recipe>())
+        #expect(remaining.map(\.id) == [manual.id])
+    }
+
+    @Test @MainActor func popularityAccountsForMealsWithoutInventoryExactlyOnce() throws {
+        let container = AppModelContainerFactory.makeContainer(inMemory: true)
+        let context = container.mainContext
+        let id = UUID()
+        let meal = MealPlanEntry(dateKey: "2026-01-01", slot: .lunch, recipeId: id, servings: 2, isCompleted: true)
+        context.insert(meal)
+        context.insert(MealPlanEntry(dateKey: "2026-01-02", slot: .lunch, recipeId: id))
+        context.insert(MealPlanEntry(dateKey: "2026-01-03", slot: .lunch, recipeId: id, isCompleted: true, inventoryDeducted: true))
+        context.insert(MealPlanEntry(dateKey: "2026-01-04", slot: .lunch, isSkipped: true, recipeId: id, isCompleted: true))
+        try context.save()
+        let counts = try RecipeLibrary.additionalCounts(in: context)
+        #expect(counts[id] == 1)
+        meal.isCompleted = false
+        try context.save()
+        let afterUndo = try RecipeLibrary.additionalCounts(in: context)
+        #expect(afterUndo[id] == nil)
+    }
+
+    @Test @MainActor func recipePosterExpandsForLongLists() throws {
+        let recipe = Recipe(title: "香菜咖喱碎牛肉", summary: "", ingredients: [
+            RecipeIngredient(name: "牛肉", amount: 180, unit: "g"),
+            RecipeIngredient(name: "生抽", amount: 5, unit: "g", isPantrySeasoning: true)
+        ])
+        var snapshot = recipe.makeSnapshot()
+        let normal = try #require(ImageRenderer(content: RecipePoster(recipe: snapshot, servings: 2)).uiImage)
+        #expect(normal.size.width == 360)
+        snapshot.ingredients += (1...20).map { RecipeIngredient(name: "配料\($0)", amount: 2, unit: "g") }
+        let longer = try #require(ImageRenderer(content: RecipePoster(recipe: snapshot, servings: 2)).uiImage)
+        #expect(longer.size.height > normal.size.height + 400)
+    }
 
     // MARK: - ShelfLifeCalculator
 

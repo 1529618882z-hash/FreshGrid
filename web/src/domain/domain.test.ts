@@ -1,3 +1,5 @@
+import { cookingCounts, rollbackCounts, withoutClearedSeeds } from "./recipeLibrary";
+import { posterContent } from "../features/recommend/recipePoster";
 import { describe, expect, it } from "vitest";
 import { formatRecipeAsSOP, parseLocalRecipeText, estimateIngredientKcal } from "./localRecipeTextParser";
 import { allocateBudgets, computeFastingStatus, suggestedSkippedSlots } from "./nutritionBudgetCalculator";
@@ -254,5 +256,40 @@ describe("FreshGrid Web Domain Engines (1:1 parity with Swift)", () => {
     expect(suggestedStapleGrams(rice, 232)).toBe(200);
     expect(suggestedStapleGrams(rice, 20)).toBeNull();
     expect(suggestedStapleGrams(rice, 1200)).toBe(400);
+  });
+});
+
+describe("Recipe library", () => {
+  it("removes old seed copies regardless of ID, preserving personal recipes and later imports", () => {
+    const seed = { ...makeRecipe("咖喱牛肉", []), sourceRaw: "seed" as const, createdAtMs: 10 };
+    const manual = { ...seed, sourceRaw: "manual" as const, id: "00000000-0000-4000-8200-000000000001" };
+    const later = { ...seed, id: "later", createdAtMs: 11 };
+    const records = [seed, { ...seed, id: "another-phone" }, manual, later];
+    expect(withoutClearedSeeds(records)).toEqual(records);
+    expect(withoutClearedSeeds(records, 10)).toEqual([manual, later]);
+  });
+
+  it("counts completed non-deducted meals, excluding skipped, undone and already counted meals", () => {
+    const r = { ...makeRecipe("牛肉", []), cookedCount: 2 };
+    const entry = { recipeId: r.id, inventoryDeducted: false, isCompleted: true, isSkipped: false };
+    const others = [{ ...entry, isSkipped: true }, { ...entry, isCompleted: false }, { ...entry, inventoryDeducted: true }];
+    expect(cookingCounts([r], [entry, ...others]).get(r.id)).toBe(3);
+    expect(cookingCounts([r], others).get(r.id)).toBe(2);
+    const deducted = { ...entry, inventoryDeducted: true };
+    expect(rollbackCounts([r], [deducted, entry], 100)[0].cookedCount).toBe(1);
+    expect(rollbackCounts([r], [deducted, deducted, deducted], 101)[0].cookedCount).toBe(0);
+  });
+
+  it("scales the poster by servings and excludes private notes and instructions", () => {
+    const ingredient = { id: "1", name: "牛肉", amount: 180, unit: "g", note: "私人备注", isOptional: false, isPantrySeasoning: false, estimatedKcal: 0 };
+    const r = makeRecipe("咖喱牛肉", [ingredient, { ...ingredient, id: "2", name: "盐", amount: 0, isPantrySeasoning: true, isOptional: true }]);
+    r.steps = [{ id: "3", index: 1, instruction: "私人步骤" }];
+    r.baseServings = 2;
+    const data = posterContent(r, 3);
+    expect(data.kcal).toBe(1200);
+    expect(data.metrics[0].value).toBe("90.0 g");
+    expect(data.groups[0].rows).toEqual([{ label: "牛肉", amount: "270g" }]);
+    expect(data.groups[1].rows).toEqual([{ label: "盐 · 可选", amount: "适量" }]);
+    expect(JSON.stringify(data)).not.toContain("私人");
   });
 });
