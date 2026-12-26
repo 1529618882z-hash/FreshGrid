@@ -61,10 +61,13 @@ enum SeedDataBootstrap {
         defaultCookwareSpecs.first(where: { $0.code == code })?.icon ?? "frying.pan"
     }
 
-    static func ensureInitialData(in context: ModelContext, bundle: Bundle = .main) {
+    static func ensureInitialData(in context: ModelContext, bundle: Bundle = .main, includeSampleRecipes: Bool = false) {
         ensureDefaultZones(in: context)
         ensureDefaultCookware(in: context)
-        ensureSeedRecipes(in: context, bundle: bundle)
+        // Production libraries belong to the user. A missing recipe can be a synced deletion.
+        if includeSampleRecipes {
+            ensureSeedRecipes(in: context, bundle: bundle)
+        }
         ensureDefaultSettings(in: context)
         try? context.save()
     }
