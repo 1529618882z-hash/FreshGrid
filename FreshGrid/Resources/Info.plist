@@ -29,6 +29,8 @@
 	</dict>
 	<key>NSCameraUsageDescription</key>
 	<string>用于扫描食品条形码、拍摄食材封面、包装营养成分表与购物小票。</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>用于将你分享的菜谱简图保存到相册。</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>用于从相册选取食材照片、营养成分表或买菜订单截图进行识别与封面裁切。</string>
 	<key>UIApplicationSceneManifest</key>
