@@ -368,6 +368,7 @@ struct SyncAppPreferencesDTO: Codable, Hashable, Sendable {
     var id: String
     var recipeLibraryTitle: String
     var recipeFolders: [String]
+    var seedRecipesClearedAtMs: Int64? = nil
     var themeColor: String
     var updatedAtMs: Int64
 }
