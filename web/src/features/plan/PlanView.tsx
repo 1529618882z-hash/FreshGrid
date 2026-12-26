@@ -1,3 +1,4 @@
+import { cookingCounts } from "../../domain/recipeLibrary";
 import React, { useMemo, useState } from "react";
 import {
   CheckCircle2,
@@ -185,9 +186,10 @@ export function PlanView() {
 
   const filteredPickerRecipes = useMemo(() => {
     const q = pickerSearch.trim().toLowerCase();
-    if (!q) return data.recipes;
-    return data.recipes.filter((r) => r.title.toLowerCase().includes(q));
-  }, [data.recipes, pickerSearch]);
+    const counts = cookingCounts(data.recipes, data.mealPlans);
+    return data.recipes.filter((r) => !q || r.title.toLowerCase().includes(q))
+      .sort((a, b) => (counts.get(b.id) ?? 0) - (counts.get(a.id) ?? 0));
+  }, [data.recipes, data.mealPlans, pickerSearch]);
 
   const filteredStaples = useMemo(() => {
     if (stapleCategory === "all") return STAPLE_FOOD_PRESETS;
