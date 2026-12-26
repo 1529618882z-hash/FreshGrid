@@ -1,3 +1,5 @@
+import { cookingCounts } from "../../domain/recipeLibrary";
+import { sharePoster } from "./recipePoster";
 import React, { useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
@@ -13,6 +15,7 @@ import {
   Play,
   Plus,
   RotateCcw,
+  Share2,
   ShoppingBasket,
   Sparkles,
 } from "lucide-react";
@@ -148,6 +151,7 @@ export function RecipeDetailView({
     setTimeout(() => setToast(null), 2600);
   };
 
+  const timesCooked = useMemo(() => cookingCounts([recipe], data.mealPlans).get(recipe.id), [recipe, data.mealPlans]);
   const scale = servings / Math.max(1, recipe.baseServings);
   const prepared = useMemo(() => prepareInventory(data.items, data.aliases), [data.items, data.aliases]);
   const ingGroups = useMemo(() => groupedIngredients(recipe.ingredients), [recipe.ingredients]);
@@ -256,7 +260,7 @@ export function RecipeDetailView({
                 {RECIPE_SOURCE_TITLES[recipe.sourceRaw]}
               </span>
               <span className="text-[12px]" style={{ color: "var(--app-text-secondary)" }}>
-                耗时 {recipe.prepMinutes} 分钟 · 做过 {recipe.cookedCount} 次
+                耗时 {recipe.prepMinutes} 分钟 · 做过 {timesCooked} 次
               </span>
             </div>
             <h1 className="text-[24px] font-bold tracking-tight">{recipe.title}</h1>
@@ -297,6 +301,22 @@ export function RecipeDetailView({
           <MacroMetricChip label="碳水" value={recipe.perServingCarbsG * servings} unit="g" color="var(--status-soon)" />
           <MacroMetricChip label="脂肪" value={recipe.perServingFatG * servings} unit="g" color="var(--status-urgent)" />
         </div>
+
+        <button
+          type="button"
+          onClick={async () => {
+            try {
+              const message = await sharePoster(recipe, servings);
+              if (message) showToast(message);
+            } catch {
+              showToast("简图生成失败，请重试");
+            }
+          }}
+          className="fg-btn-soft flex w-full items-center justify-center gap-2 py-2.5 text-[14px] font-semibold cursor-pointer"
+        >
+          <Share2 size={16} />
+          分享菜谱简图
+        </button>
 
         {/* Tags, Cookware & Folder */}
         <div className="flex flex-wrap items-center justify-between gap-2">
