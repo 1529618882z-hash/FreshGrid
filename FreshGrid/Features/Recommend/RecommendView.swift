@@ -1,7 +1,7 @@
 import SwiftUI
 
 private enum RecipeQuickFilter: String, CaseIterable, Identifiable {
-    case all = "全部"
+    case all = "全部 · 常做优先"
     case riceCooker = "电饭煲"
     case steamer = "电蒸锅"
     case instant = "速食混搭"
@@ -50,6 +50,8 @@ struct RecommendView: View {
     @State private var inventorySnapshots: [InventoryItemSnapshot] = []
     @State private var allCookware: [CookwareItem] = []
 
+    @State private var confirmSeedCleanup = false
+    @State private var additionalCounts: [UUID: Int] = [:]
     @State private var myRecipesCount: Int = 0
     @State private var favoriteCount: Int = 0
     @State private var unfiledCount: Int = 0
@@ -147,6 +149,19 @@ struct RecommendView: View {
                 quickImportBar
                 foldersSection
                 filterStrip
+                if allRecipes.count > myRecipesCount {
+                    Button(role: .destructive) {
+                        confirmSeedCleanup = true
+                    } label: {
+                        Label("清理 \(allRecipes.count - myRecipesCount) 道内置菜谱", systemImage: "trash")
+                            .font(.subheadline.weight(.medium))
+                    }
+                    .confirmationDialog("清理所有内置菜谱？", isPresented: $confirmSeedCleanup, titleVisibility: .visible) {
+                        Button("清理内置菜谱", role: .destructive) { clearSeeds() }
+                    } message: {
+                        Text("同步后其他设备也会清理。自建、导入和 AI 菜谱会保留。")
+                    }
+                }
 
                 if let bannerMessage {
                     bannerCard(bannerMessage)
@@ -268,6 +283,7 @@ struct RecommendView: View {
         return RecipeLibraryCard(
             result: result,
             isUnsavedAIResult: false,
+            timesCooked: cookCount(recipe),
             showFolderBadge: showBadge,
             folders: container.recipeFolders,
             onOpen: { selectedRecipe = recipe },
@@ -1032,6 +1048,7 @@ struct RecommendView: View {
 
         let recipes = ((try? container.recipe.fetchAll()) ?? []).map { $0.makeSnapshot() }
         allRecipes = recipes
+        additionalCounts = (try? RecipeLibrary.additionalCounts(in: container.modelContainer.mainContext)) ?? [:]
         container.syncRecipeFolders(with: recipes)
 
         // Precompute folder counts once per revision
@@ -1117,12 +1134,29 @@ struct RecommendView: View {
             }
         } else {
             displayedResults = filtered.sorted { lhs, rhs in
+                let left = cookCount(lhs.recipe)
+                let right = cookCount(rhs.recipe)
+                if left != right { return left > right }
                 let lMine = lhs.recipe.source != .seed
                 let rMine = rhs.recipe.source != .seed
                 if lMine != rMine { return lMine }
                 if lhs.recipe.isFavorite != rhs.recipe.isFavorite { return lhs.recipe.isFavorite }
                 return lhs.recipe.prepMinutes < rhs.recipe.prepMinutes
             }
+        }
+    }
+
+    private func cookCount(_ recipe: RecipeSnapshot) -> Int {
+        recipe.cookedCount + (additionalCounts[recipe.id] ?? 0)
+    }
+
+    private func clearSeeds() {
+        do {
+            let count = try RecipeLibrary.clearSeeds(in: container.modelContainer.mainContext, folders: container.recipeFolderStore)
+            container.notifyDataChanged()
+            showBanner("已清理 \(count) 道内置菜谱。")
+        } catch {
+            showBanner("清理失败：\(error.localizedDescription)")
         }
     }
 
@@ -1347,6 +1381,7 @@ private struct RecipeFolderTile: View {
 private struct RecipeLibraryCard: View {
     let result: RecipeMatchResult
     let isUnsavedAIResult: Bool
+    var timesCooked: Int = 0
     let showFolderBadge: Bool
     let folders: [String]
     let onOpen: () -> Void
@@ -1377,6 +1412,11 @@ private struct RecipeLibraryCard: View {
                                 .font(.caption)
                                 .foregroundStyle(Color.appAccent)
                         }
+                    }
+                    if timesCooked > 0 {
+                        Label("做过 \(timesCooked) 次", systemImage: "flame.fill")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Color.appAccent)
                     }
                     if !recipe.summary.isEmpty {
                         Text(recipe.summary)

@@ -232,6 +232,8 @@ struct RecipeDetailView: View {
                 MacroMetricChip(title: "脂肪", value: totalNutrition.fatG, unit: "g")
             }
 
+            RecipeShareButton(recipe: recipe, servings: servings)
+
             if servings > 1 {
                 Text("单人份约 \(Int(recipe.perServingNutrition.kcal.rounded())) kcal · 蛋白 \(Int(recipe.perServingNutrition.proteinG.rounded()))g")
                     .font(.caption)
